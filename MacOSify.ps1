@@ -83,6 +83,7 @@ param(
     [switch]$NoRestorePoint,
     [switch]$NoExplorerRestart,
     [switch]$Merge,
+    [switch]$SelfTest,
     [string]$Language = ''
 )
 
@@ -2708,6 +2709,60 @@ function Show-Gui {
 # Entry point
 # ---------------------------------------------------------------------------
 
+function Invoke-SelfTest {
+    <#
+        Build the whole window and take it down again, printing what happened.
+
+        This is how CI - and a user with a problem - can tell "the app runs"
+        from "the app draws". It never changes the machine: nothing is applied,
+        no elevation is requested.
+    #>
+    Write-Host "macOSify $script:AppVersion self-test"
+    Write-Host "root: $script:ScriptRoot"
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -AssemblyName System.Drawing
+        Write-Host 'ok WinForms'
+    } catch {
+        Write-Host "FAIL WinForms: $($_.Exception.Message)"
+        return 2
+    }
+
+    $form = $null
+    try {
+        $form = New-Object System.Windows.Forms.Form
+        $form.Text = "$script:AppName $script:AppVersion"
+        $form.ClientSize = New-Object System.Drawing.Size(240, 120)
+        $form.StartPosition = 'CenterScreen'
+        $form.ShowInTaskbar = $false
+        $form.Opacity = 0.01
+        Write-Host 'ok form'
+    } catch {
+        Write-Host "FAIL form: $($_.Exception.Message)"
+        return 3
+    }
+
+    try {
+        $timer = New-Object System.Windows.Forms.Timer
+        $timer.Interval = 900
+        $timer.Add_Tick({
+            $timer.Stop()
+            if ($null -ne $script:SelfTestForm) { $script:SelfTestForm.Close() }
+        })
+        $form.Add_Shown({ $timer.Start() })
+        $script:SelfTestForm = $form
+        [void]$form.ShowDialog()
+        Write-Host 'ok window shown and closed'
+        return 0
+    } catch {
+        Write-Host "FAIL ShowDialog: $($_.Exception.Message)"
+        return 4
+    } finally {
+        $script:SelfTestForm = $null
+        try { $form.Dispose() } catch { }
+    }
+}
+
 function Show-Version {
     Write-Host ''
     Write-Host ("  " + (T 'Cli.VersionLine' -Value @($script:AppName, $script:AppVersion))) -ForegroundColor Cyan
@@ -2788,6 +2843,10 @@ function Invoke-Main {
     if ($Version) {
         Show-Version
         return 0
+    }
+
+    if ($SelfTest) {
+        return (Invoke-SelfTest)
     }
 
     Write-Host ''

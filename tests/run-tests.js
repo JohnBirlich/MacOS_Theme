@@ -209,7 +209,8 @@ function run(ctx, name, named, positional) {
 function runMain(ctx, switches = {}) {
   const defaults = {
     Apply: false, Restore: false, Only: '', Version: false, KeepOpen: false,
-    NoElevate: false, NoRestorePoint: false, NoExplorerRestart: false, Merge: false, Language: '',
+    NoElevate: false, NoRestorePoint: false, NoExplorerRestart: false, Merge: false,
+    SelfTest: false, Language: '',
   };
   const opts = Object.assign({}, defaults, switches);
   for (const [name, value] of Object.entries(opts)) ctx.scope.vars.set(name.toLowerCase(), value);
@@ -242,9 +243,9 @@ function seedDefaultMachine(host) {
 console.log('\nmacOSify test suite\n===================\n');
 
 console.log('Parsing and structure');
-check('the script parses completely (67 functions expected)', () => {
+check('the script parses completely (68 functions expected)', () => {
   const fnCount = AST.body.filter((s) => s.type === 'function').length;
-  assertEqual(fnCount, 67, 'function count');
+  assertEqual(fnCount, 68, 'function count');
 });
 
 check('the script is UTF-8 with a BOM, so 5.1 reads the localised text correctly', () => {
