@@ -4,6 +4,40 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.3.3] - 2026-12-09
+
+The last P2 of the 1.3.2 review: a restore that cannot delete its own journal is
+not a finished restore.
+
+### Fixed
+
+- **`Clear-State` deletes, verifies and refuses to lie.** The journal files were
+  removed with `-ErrorAction SilentlyContinue` and nothing checked the result, so
+  a locked `state.json` (or a leftover `state.json.old`) could survive while
+  `Invoke-Restore` reported `Complete = $true`. The next run would then find that
+  file and replay the restore it had just completed. Now `.old` is deleted first
+  (while it exists, `Get-SavedState` can bring the journal back to life), both
+  deletions use `-ErrorAction Stop`, both paths are re-tested, and a survivor
+  makes `Clear-State` throw.
+- **A failed cleanup makes the restore incomplete.** `Invoke-Restore` wraps the
+  clear: if the journal cannot be removed, the result keeps `Complete = $false`,
+  the reason is logged in the interface language, and the run exits `2` - the
+  system is restored, but claiming success would be a lie about a file we are
+  about to replay.
+
+### Changed
+
+- CI actions moved to `actions/checkout@v7` and `actions/setup-node@v7`; the
+  Node 20 runtime warning from `setup-node@v4` is gone.
+- New messages localised in all six languages (`Log.StateClearFailed`,
+  `Log.StateClearFailedShort`).
+
+### Tests
+
+- 140 checks. New: an undeletable `state.json`, an undeletable `state.json.old`
+  (and the phantom replay it would cause), `Clear-State` removing both files,
+  and `Clear-State` throwing when a file survives.
+
 ## [1.3.2] - 2026-12-09
 
 The two P2 findings of the 1.3.1 review, plus the CI and release nits. Again a
@@ -253,6 +287,7 @@ First public release.
   lexer, parser and evaluator plus an in-memory registry, file system, `winget`
   and Explorer, covering an exact apply/restore round trip.
 
+[1.3.3]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.3
 [1.3.2]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.2
 [1.3.1]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.1
 [1.3.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.0

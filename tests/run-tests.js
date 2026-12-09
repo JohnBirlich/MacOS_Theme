@@ -1135,6 +1135,77 @@ check('a full apply, re-apply guard and restore run headless in every shipped la
 });
 
 // ---------------------------------------------------------------------------
+console.log('\nAudit fixes 1.3.3: the journal must actually disappear');
+
+check('a state.json that cannot be deleted is never reported as a finished restore', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  const statePath = dir + 'state.json';
+
+  // the main journal is locked: the restore undid everything but cannot clear
+  ctx.host.config.fileDeleteFails = [statePath];
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), false, 'the restore is not complete');
+  assert(result.get('Errors').length > 0, 'the failure is reported');
+  assert(ctx.host.fs.exists(statePath), 'the journal is still there');
+  // the registry was restored anyway - only the file cleanup failed
+  assertEqual(ctx.host.registry.get(ADVANCED, 'TaskbarAl').Value, 0, 'the values were restored');
+
+  // unlock it; the second run finishes and clears the journal
+  ctx.host.config.fileDeleteFails = [];
+  const second = run(ctx, 'Invoke-Restore');
+  assertEqual(second.get('Complete'), true, 'the retry completes');
+  assert(!ctx.host.fs.exists(statePath), 'the journal is gone');
+});
+
+check('a state.json.old that cannot be deleted keeps the restore incomplete', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  const oldPath = dir + 'state.json.old';
+  // a leftover copy from an interrupted save that refuses to go away
+  ctx.host.fs.write(oldPath, ctx.host.fs.read(dir + 'state.json'));
+  ctx.host.config.fileDeleteFails = [oldPath];
+
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), false, 'a surviving .old makes the restore incomplete');
+  assert(ctx.host.fs.exists(oldPath), '.old is still there');
+  // the danger the audit described: the next run finds and replays it
+  const replay = run(ctx, 'Invoke-Restore');
+  assertEqual(replay.get('Complete'), false, 'the phantom journal keeps coming back');
+});
+
+check('Clear-State deletes .old before the main journal and verifies both', () => {
+  const ctx = boot();
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  ctx.host.fs.write(dir + 'state.json', '{"App":"macOSify"}');
+  ctx.host.fs.write(dir + 'state.json.old', '{"App":"macOSify","Old":true}');
+
+  run(ctx, 'Clear-State');
+  assertEqual(ctx.host.fs.exists(dir + 'state.json'), false, 'the main journal is gone');
+  assertEqual(ctx.host.fs.exists(dir + 'state.json.old'), false, 'the .old copy is gone');
+});
+
+check('Clear-State throws when a file survives', () => {
+  const ctx = boot();
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  ctx.host.fs.write(dir + 'state.json', '{"App":"macOSify"}');
+  ctx.host.config.fileDeleteFails = [dir + 'state.json'];
+  let threw = false;
+  try {
+    run(ctx, 'Clear-State');
+  } catch {
+    threw = true;
+  }
+  assert(threw, 'a surviving journal is an error, not a silent no-op');
+  assert(ctx.host.fs.exists(dir + 'state.json'), 'the file is still there');
+});
+
 console.log('\nAudit fixes 1.3.2: crash recovery and idempotent uninstall');
 
 check('a crash between "old journal moved aside" and "new one in place" still restores', () => {

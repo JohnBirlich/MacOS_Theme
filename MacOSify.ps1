@@ -94,7 +94,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:AppName     = 'macOSify'
-$script:AppVersion  = '1.3.2'
+$script:AppVersion  = '1.3.3'
 $script:ProjectUrl  = 'https://github.com/JohnBirlich/MacOS_Theme'
 $script:IssuesUrl   = 'https://github.com/JohnBirlich/MacOS_Theme/issues/new/choose'
 $script:ReleasesApi = 'https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest'
@@ -1251,12 +1251,27 @@ function Save-State {
 }
 
 function Clear-State {
-    # The .old copy is only a lifeline for an interrupted Save-State; once the
-    # restore has verified clean it must not come back as a phantom journal.
-    foreach ($path in @($script:StateFile, $script:StateOldFile)) {
-        if (Test-Path -LiteralPath $path) {
-            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    <#
+        Delete the journal - and prove it is gone.
+
+        The .old copy goes first: while it exists, Get-SavedState can bring the
+        journal back to life, so leaving it behind after "restore complete" would
+        resurrect the very state we just finished undoing. Both deletions use
+        -ErrorAction Stop and both are verified; the function throws when a file
+        survived, and Invoke-Restore then refuses to report success.
+    #>
+    $left = @()
+    foreach ($path in @($script:StateOldFile, $script:StateFile)) {
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        try {
+            Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+        } catch {
+            Write-Log (T 'Log.StateClearFailed' -Value @($path, $_.Exception.Message)) -Level Error
         }
+        if (Test-Path -LiteralPath $path) { $left += $path }
+    }
+    if ($left.Count -gt 0) {
+        throw (T 'Log.StateClearFailed' -Value @(($left -join ', '), ''))
     }
 }
 
@@ -1897,10 +1912,18 @@ function Invoke-Restore {
     $result.Errors = @($result.Errors)
 
     if ($result.Errors.Count -eq 0) {
-        Clear-State
-        $result.Complete = $true
-        Write-Log (T 'Log.RestoreComplete') -Level Ok
-        return $result
+        try {
+            Clear-State
+            $result.Complete = $true
+            Write-Log (T 'Log.RestoreComplete') -Level Ok
+            return $result
+        } catch {
+            # The system is restored, but the journal could not be removed: an
+            # honest "not complete" is the only safe answer, because the next run
+            # would replay the journal it just failed to delete.
+            Write-Log $_.Exception.Message -Level Error
+            $result.Errors += (T 'Log.StateClearFailedShort')
+        }
     }
 
     # Partial restore: keep an honest, smaller journal with what is still left,
