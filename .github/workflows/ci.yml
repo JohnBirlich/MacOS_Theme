@@ -65,3 +65,28 @@ jobs:
             exit 1
           }
           Write-Host "parsed $($tokens.Count) tokens without errors"
+
+  # One check to require in branch protection.
+  #
+  # A matrix job publishes one check per cell ("Node suite ... (ubuntu-latest, 18)"
+  # and friends), so a rule naming the job would never match. This job depends on
+  # every other job in the workflow and fails if any of them did not succeed, so
+  # "ci-required" is the single, stable name a ruleset can require.
+  ci-required:
+    name: ci-required
+    needs: [node-suite, powershell-smoke, syntax]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job must have succeeded
+        run: |
+          set -euo pipefail
+          echo "node-suite:        ${{ needs.node-suite.result }}"
+          echo "powershell-smoke:  ${{ needs.powershell-smoke.result }}"
+          echo "syntax:            ${{ needs.syntax.result }}"
+          for result in "${{ needs.node-suite.result }}" "${{ needs.powershell-smoke.result }}" "${{ needs.syntax.result }}"; do
+            if [ "$result" != "success" ]; then
+              echo "::error::a required job finished as '$result'"
+              exit 1
+            fi
+          done

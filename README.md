@@ -166,9 +166,11 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Version
 шагом, поэтому повторное восстановление после частичного сбоя не спотыкается о
 собственную работу.
 
-Файлы журнала удаляются с проверкой: если `state.json` или `state.json.old`
-заблокирован, восстановление **не** считается завершённым и выходит с кодом `2`
-— иначе следующий запуск нашёл бы этот файл и повторил уже выполненный откат.
+Файлы журнала удаляются с проверкой, и очистка останавливается на первой
+неудаче: если `state.json.old` заблокирован, основной `state.json` **не
+трогается**, восстановление не считается завершённым и выходит с кодом `2`.
+Повторный запуск безопасен: каждый шаг отката идемпотентен и проверяется, поэтому
+полный журнал можно проиграть ещё раз без последствий.
 
 Копия лежит в `%LOCALAPPDATA%\macOSify` (запасные пути — `%APPDATA%`, `%TEMP%`,
 `~\.macOSify`).
@@ -405,10 +407,11 @@ Package removal is idempotent: "this package is not installed any more" counts a
 a finished step, so repeating a restore after a partial failure does not trip
 over its own earlier work.
 
-Journal files are deleted with verification: if `state.json` or
-`state.json.old` is locked, the restore is **not** reported as complete and
-exits `2` - otherwise the next run would find that file and repeat a rollback
-that already happened.
+Journal files are deleted with verification, and the cleanup stops at the first
+failure: if `state.json.old` is locked, the main `state.json` is **not** touched,
+the restore is not reported as complete and exits `2`. Running it again is safe:
+every rollback step is idempotent and verified, so a complete journal can simply
+be replayed.
 
 The backup lives in `%LOCALAPPDATA%\macOSify` (`%APPDATA%`, `%TEMP%` and
 `~\.macOSify` are used as fallbacks on locked-down machines).
