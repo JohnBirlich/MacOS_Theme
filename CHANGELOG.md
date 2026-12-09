@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.3.5] - 2026-12-09
+
+Documentation and the tests that keep it honest. No behaviour changes: 1.3.5
+applies and restores exactly as 1.3.4 does.
+
+### Fixed
+
+- **`PUSH.md` §5 and §7 no longer carry a version literal.** They said `VER=1.3.3`
+  in a tree that was already 1.3.4, and §7 used `$VER` without ever setting it.
+  The commands now read the version out of `MacOSify.ps1` (`grep -oP ...
+  AppVersion ...`), so they cannot drift again - and a hardcoded `VER=` fails the
+  suite.
+- **README says plainly that no real Windows 10/11 VM has run the restore.** The
+  release notes said it; the file people read first did not. Both halves now have
+  a "what has not been tested yet" section that separates the interpreter suite
+  and the CI smoke checks from a real machine, and asks for an issue when a real
+  machine disagrees.
+
+### Tests
+
+- 146 checks. New: no shell block in `PUSH.md`/`README.md` may quote a version
+  other than `$script:AppVersion`, and the README must carry the VM warning in
+  both languages. Both fail when the stale text is put back.
+
+### Still not done (and not engineable from here)
+
+- Branch protection on `main`: both APIs answer `403 Resource not accessible by
+  integration`. `PUSH.md` §6 has the ruleset and now names `ci-required`.
+- Signed tags: no key in the sandbox, `PUSH.md` §7.
+- A real apply/rollback on clean Windows 10 and 11 VMs.
+
 ## [1.3.4] - 2026-12-09
 
 The last P2 of the 1.3.3 review, and the CI/repository housekeeping around it.
@@ -324,6 +355,7 @@ First public release.
   lexer, parser and evaluator plus an in-memory registry, file system, `winget`
   and Explorer, covering an exact apply/restore round trip.
 
+[1.3.5]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.5
 [1.3.4]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.4
 [1.3.3]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.3
 [1.3.2]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.2

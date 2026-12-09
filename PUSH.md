@@ -83,25 +83,29 @@ git push -u origin main
 
 ## 5. Publish the release
 
-Replace `1.3.3` with the version in `MacOSify.ps1` - they must match, and the
-comparison accepts the tag with or without the leading `v` (numerically, so
-`1.10.0` is correctly newer than `1.9.0`). The app reads
+`VER` must equal `$script:AppVersion` in `MacOSify.ps1`. The comparison accepts
+the tag with or without the leading `v` and works numerically, so `1.10.0` is
+correctly newer than `1.9.0`. The app reads
 `https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest`; until a
 release exists it reports "No published release found yet", which is expected.
 
 ```bash
-VER=1.3.3
+VER=$(grep -oP "AppVersion\s*=\s*'\K[^']+" MacOSify.ps1)   # never typed by hand
+echo "$VER"
 git tag -a "v$VER" -m "macOSify $VER"
 git push origin "v$VER"
 gh release create "v$VER" --title "macOSify $VER" --notes-file "/tmp/release-notes-$VER.md"
 ```
+
+The suite fails if `PUSH.md` or `README.md` quotes a version that is not the
+one in `MacOSify.ps1`, so a stale example cannot reach a release again.
 
 Pushing a `v*` tag also runs `.github/workflows/release.yml`, which builds
 `macOSify-<version>.zip` (+ `.sha256`) and attaches both to the release. If the
 workflow is unavailable, do it by hand:
 
 ```bash
-VER=1.3.3
+VER=$(grep -oP "AppVersion\s*=\s*'\K[^']+" MacOSify.ps1)
 zip -r "macOSify-$VER.zip" MacOSify.ps1 Launch.cmd Uninstall.cmd \
   README.md CHANGELOG.md LICENSE lang assets
 sha256sum "macOSify-$VER.zip" > "macOSify-$VER.zip.sha256"
@@ -196,6 +200,7 @@ git config --global user.signingkey <KEY-ID>
 git config --global tag.gpgsign true
 
 # from then on a tag is signed automatically
+VER=$(grep -oP "AppVersion\s*=\s*'\K[^']+" MacOSify.ps1)
 git tag -a "v$VER" -m "macOSify $VER"
 git push origin "v$VER"
 ```
@@ -204,7 +209,7 @@ Verify a published tag with:
 
 ```bash
 git fetch --tags
-git tag -v "v$VER"
+git tag -v "v$(grep -oP "AppVersion\s*=\s*'\K[^']+" MacOSify.ps1)"
 ```
 
 CI cannot do this for you: the private key would have to live in the repository's
