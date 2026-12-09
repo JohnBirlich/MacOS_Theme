@@ -85,7 +85,7 @@ function boot(options = {}) {
 
   // Swap the real registry provider for the in-memory double after the script
   // has built its own, so the suite can inspect reads and writes.
-  envScope.vars.set('registry', makeRegistryProvider(host.registry));
+  envScope.vars.set('registry', makeRegistryProvider(host.registry, host.config));
   envScope.set('script:Registry', envScope.vars.get('registry'));
 
   return { interp, host, scope: envScope };
@@ -93,7 +93,12 @@ function boot(options = {}) {
 
 // The app talks to $script:Registry with a small verb contract; back it with
 // the in-memory Registry so the suite can inspect reads and writes.
-function makeRegistryProvider(reg) {
+function makeRegistryProvider(reg, config) {
+  const cfg = config || {};
+  // A key that refuses to be deleted: the adapter must notice, and the restore
+  // must keep it in the journal instead of claiming it is gone.
+  const removalBlocked = (key) => (cfg.keyRemoveFails || [])
+    .some((prefix) => String(key).toUpperCase().startsWith(String(prefix).toUpperCase()));
   const provider = new PSObject([
     ['Name', 'memory'],
     ['Get', (key, name) => {
@@ -104,8 +109,14 @@ function makeRegistryProvider(reg) {
     ['Set', (key, name, kind, value) => { reg.set(key, name, kind, value); }],
     ['Remove', (key, name) => { reg.remove(key, name); }],
     ['KeyExists', (key) => reg.keyExists(key)],
+    ['GetValueNames', (key) => makePSArray(reg.valueNames(key))],
+    ['GetSubKeyNames', (key) => makePSArray(reg.subKeyNames(key))],
     ['EnsureKey', (key) => { reg.ensure(key); }],
-    ['RemoveKey', (key) => { reg.removeKey(key); }],
+    ['RemoveKey', (key) => {
+      if (removalBlocked(key)) throw new PSThrow(`Cannot delete key '${key}': access denied.`);
+      reg.removeKey(key);
+      if (reg.keyExists(key)) throw new PSThrow(`The registry key ${key} could not be removed.`);
+    }],
   ]);
   return provider;
 }
@@ -222,9 +233,9 @@ function seedDefaultMachine(host) {
 console.log('\nmacOSify test suite\n===================\n');
 
 console.log('Parsing and structure');
-check('the script parses completely (59 functions expected)', () => {
+check('the script parses completely (61 functions expected)', () => {
   const fnCount = AST.body.filter((s) => s.type === 'function').length;
-  assertEqual(fnCount, 59, 'function count');
+  assertEqual(fnCount, 61, 'function count');
 });
 
 check('the script is UTF-8 with a BOM, so 5.1 reads the localised text correctly', () => {
@@ -1097,8 +1108,14 @@ check('a full apply, re-apply guard and restore run headless in every shipped la
     run(ctx, 'Import-Language', { Code: code });
     seedDefaultMachine(ctx.host);
     ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
-    const applied = run(ctx, 'Invoke-Apply', { ModuleIds: ['core', 'taskbar'], SkipRestorePoint: true, SkipExplorerRestart: true });
+    // every module, not just core and taskbar: this is the full lifecycle
+    const everyModule = run(ctx, 'Get-ValidModuleIds');
+    assertEqual(everyModule.length, 7, `${code}: all seven modules are exercised`);
+    const applied = run(ctx, 'Invoke-Apply', { ModuleIds: everyModule, SkipRestorePoint: true, SkipExplorerRestart: true });
     assertEqual(applied.get('Failed'), 0, `${code}: apply succeeds`);
+    const journal = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+    assertEqual(journal.Modules.length, 7, `${code}: all seven modules are journaled`);
+    assertEqual(journal.Packages.length, 5, `${code}: all five packages are journaled`);
     const logPath = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\activity.log';
     const log = ctx.host.fs.read(logPath) || '';
     assert(log.includes(localized[code].apply), `${code}: the log speaks ${code}`);
@@ -1115,6 +1132,202 @@ check('a full apply, re-apply guard and restore run headless in every shipped la
     const restoreLog = ctx.host.fs.read(logPath) || '';
     assert(restoreLog.includes(localized[code].restore), `${code}: the restore log speaks ${code}`);
   }
+});
+
+// ---------------------------------------------------------------------------
+console.log("\nAudit fixes 1.3.1: the restore's own failures, one check each");
+
+check('a package-only apply is protected too (no registry values involved)', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  // Seelen installs a package and writes no registry value at all.
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['seelen'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const journal = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  assertEqual(journal.Values.length, 0, 'no registry values journaled');
+  assertEqual(journal.Packages, ['Seelen.SeelenUI'], 'the package is journaled');
+
+  const writesBefore = ctx.host.registry.writes.length;
+  const second = run(ctx, 'Invoke-Apply', { ModuleIds: ['seelen'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  assertEqual(second.get('Blocked'), true, 'the second apply is refused');
+  assertEqual(ctx.host.registry.writes.length, writesBefore, 'nothing was written');
+  const kept = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  assertEqual(kept.Packages, ['Seelen.SeelenUI'], 'the package record survived');
+  // and the eventual restore still removes the package
+  const restored = run(ctx, 'Invoke-Restore');
+  assertEqual(restored.get('Complete'), true, 'restore completes');
+  assertEqual(ctx.host.calls.uninstalled, ['Seelen.SeelenUI'], 'the package is uninstalled');
+});
+
+check('-Merge works for a package-only journal as well', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['seelen'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const merged = run(ctx, 'Invoke-Apply', { ModuleIds: ['seelen', 'mica'], SkipRestorePoint: true, SkipExplorerRestart: true, Merge: true });
+  assertEqual(merged.get('Blocked'), false, 'merge is allowed');
+  const journal = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  assertEqual(journal.Packages, ['Seelen.SeelenUI', 'MicaForEveryone.MicaForEveryone'], 'both packages are journaled');
+  run(ctx, 'Invoke-Restore');
+  assertEqual(ctx.host.calls.uninstalled, ['Seelen.SeelenUI', 'MicaForEveryone.MicaForEveryone'], 'both are uninstalled');
+});
+
+check('a wallpaper is enough to count as an active journal', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  // a module set that only backs up the wallpaper
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const journal = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  assert(journal.Wallpaper && journal.Wallpaper.OriginalPath, 'the wallpaper is journaled');
+  // forge a journal that has only a wallpaper, nothing else
+  const onlyWallpaper = {
+    App: 'macOSify', Version: '1.3.1', StateVer: 2, AppliedAt: journal.AppliedAt,
+    Modules: [], Packages: [], Values: [], Keys: [], Files: [],
+    Wallpaper: journal.Wallpaper, Shortcut: null,
+  };
+  ctx.host.fs.write('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json', JSON.stringify(onlyWallpaper));
+  const second = run(ctx, 'Invoke-Apply', { ModuleIds: ['taskbar'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  assertEqual(second.get('Blocked'), true, 'a wallpaper-only journal blocks re-apply');
+});
+
+check('a file the theme created that cannot be deleted keeps the journal', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  const cfg = 'C:\\Users\\tester\\AppData\\Local\\TranslucentTB\\settings.json';
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['translucenttb'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  assert(ctx.host.fs.exists(cfg), 'preset created');
+  // the file is locked: Remove-Item does nothing and reports no error
+  ctx.host.config.fileDeleteFails = [cfg];
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), false, 'the restore is not complete');
+  assert(result.get('Errors').length > 0, 'the failure is reported');
+  assert(ctx.host.fs.exists(cfg), 'the file is still there');
+  const kept = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  assertEqual(kept.Files.length, 1, 'the file stays in the journal');
+  // unlock it and finish the job
+  ctx.host.config.fileDeleteFails = [];
+  const second = run(ctx, 'Invoke-Restore');
+  assertEqual(second.get('Complete'), true, 'the second attempt completes');
+  assert(!ctx.host.fs.exists(cfg), 'the file is gone now');
+});
+
+check('a registry key that refuses to be deleted keeps the journal', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['taskbar'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const journal = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  assert(journal.Keys.some((k) => String(k.Key).toUpperCase().includes('\\SEARCH')), 'the created key is journaled');
+
+  ctx.host.config.keyRemoveFails = ['HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search'];
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), false, 'not complete');
+  assert(ctx.host.registry.keyExists(SEARCH), 'the key is still there');
+  const kept = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  assertEqual(kept.Keys.length, 1, 'the key stayed in the journal');
+  assertEqual(kept.Partial, true, 'marked partial');
+});
+
+check('a key that gained somebody else\'s data is never deleted', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['taskbar'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  // another program adds its own value into the key the theme created
+  ctx.host.registry.set(SEARCH, 'ForeignValue', 'String', 'not ours');
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), true, 'the restore still completes');
+  assert(ctx.host.registry.keyExists(SEARCH), 'the key is left in place');
+  assertEqual(ctx.host.registry.get(SEARCH, 'ForeignValue').Value, 'not ours', 'the foreign value survived');
+  assertEqual(result.get('RemovedKeys'), 0, 'nothing was reported as removed');
+});
+
+check('a wallpaper that cannot be put back makes the restore incomplete', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  // the wallpaper call fails; the user did have their own wallpaper
+  ctx.host.statics['win32.wallpaper'].SystemParametersInfo = () => { throw new PSThrow('The desktop is locked.'); };
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), false, 'the failure blocks a complete restore');
+  assert(result.get('Errors').length > 0, 'reported as an error, not a message');
+  assert(ctx.host.fs.exists('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'), 'the journal is kept');
+});
+
+check('no original wallpaper at all is not an error', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  ctx.host.registry.remove(DESKTOP, 'WallPaper');
+  ctx.host.fs.delete('C:\\Users\\tester\\Pictures\\my-wallpaper.jpg');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), true, 'a machine without a wallpaper restores cleanly');
+  assert(!ctx.host.fs.exists('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'), 'journal cleared');
+});
+
+check('the journal swap also survives a file system without atomic replace', () => {
+  const ctx = boot({ config: { noAtomicReplace: true } });
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  // first save: no previous journal, plain write
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const statePath = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json';
+  const first = ctx.host.fs.read(statePath);
+  assert(first && first.includes('"App"'), 'the first journal is there');
+
+  // second save over it: the fallback path (copy aside, swap, verify)
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core', 'taskbar'], SkipRestorePoint: true, SkipExplorerRestart: true, Merge: true });
+  const second = ctx.host.fs.read(statePath);
+  assert(second !== first, 'the journal was rewritten');
+  assert(second.includes('TaskbarAl'), 'the merged content is in it');
+  const parsed = JSON.parse(second);
+  assertEqual(parsed.Values.filter((v) => v.Name === 'AppsUseLightTheme')[0].Value, 1, 'originals are still originals');
+});
+
+check('a journal swap that fails half way restores the previous file', () => {
+  const ctx = boot({ config: { noAtomicReplace: true } });
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const statePath = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json';
+  const before = ctx.host.fs.read(statePath);
+
+  // the fallback removes the old file, then the move fails: the copy aside
+  // must be put back, so the user is never left without a journal
+  ctx.host.config.moveFailsTo = [statePath];
+  let threw = false;
+  try {
+    run(ctx, 'Save-State', { State: { App: 'macOSify', Version: '1.3.1', Values: [{ Id: 'x' }] } });
+  } catch {
+    threw = true;
+  }
+  ctx.host.config.moveFailsTo = [];
+  assert(threw, 'the failure is reported');
+  assertEqual(ctx.host.fs.read(statePath), before, 'the previous journal was put back');
+});
+
+check('a failed state.json write leaves the previous journal in place', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const statePath = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json';
+  const before = ctx.host.fs.read(statePath);
+
+  // Move-Item to the final name now fails: the old journal must come back.
+  ctx.host.config.moveFailsTo = [statePath];
+  let threw = false;
+  try {
+    run(ctx, 'Save-State', { State: { App: 'macOSify', Version: '1.3.1', Values: [{ Id: 'x' }] } });
+  } catch {
+    threw = true;
+  }
+  ctx.host.config.moveFailsTo = [];
+  assert(threw, 'the failure surfaces instead of being swallowed');
+  assertEqual(ctx.host.fs.read(statePath), before, 'the previous journal is intact');
 });
 
 // ---------------------------------------------------------------------------

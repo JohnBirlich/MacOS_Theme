@@ -139,15 +139,25 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Version
 4. возвращает все отслеживаемые значения реестра — от новых к старым, с исходным
    типом (`DWord`, `String`, `Binary`, `MultiString`) — и удаляет те, которых
    раньше не было; после записи каждое значение перечитывается и сверяется;
-5. удаляет созданные им ключи реестра;
+5. удаляет созданные им ключи реестра — **только если они пусты**: ключ,
+   в который другая программа или вы сами добавили значения и подразделы,
+   остаётся на месте, а факт удаления проверяется;
 6. возвращает исходные обои: сначала по исходному пути, и только если файла уже
-   нет — из копии в папке состояния, с прежним режимом подгонки;
+   нет — из копии в папке состояния, с прежним режимом подгонки; если обои были,
+   а вернуть их не удалось, это ошибка, а не пометка в журнале;
 7. удаляет `state.json` — **только если всё прошло без ошибок**.
 
-Если какой-то шаг не удался (winget занят, значение не записалось), `state.json`
-остаётся: в нём теперь записано только то, что осталось откатить. Скрипт сообщает
-о незавершённом восстановлении и выходит с кодом `2`. Повторный запуск
-восстановления доводит дело до конца.
+Если какой-то шаг не удался (winget занят, значение не записалось, файл занят
+другой программой, обои вернуть не удалось), `state.json` остаётся: в нём теперь
+записано только то, что осталось откатить. Скрипт сообщает о незавершённом
+восстановлении и выходит с кодом `2`. Повторный запуск восстановления доводит
+дело до конца.
+
+Активной резервной копией считается любая запись в журнале: значения, ключи,
+файлы, **пакеты**, а также сохранённые обои или ярлык. Поэтому повторное
+применение запрещено и после `-Only seelen`, который вообще не трогает реестр.
+Сам журнал пишется атомарно (`.tmp` → `state.json`, прежняя копия сохраняется до
+подтверждения), так что сбой записи не оставляет вас без резервной копии.
 
 Копия лежит в `%LOCALAPPDATA%\macOSify` (запасные пути — `%APPDATA%`, `%TEMP%`,
 `~\.macOSify`).
@@ -183,8 +193,11 @@ node tests/run-tests.js
 реестра, типы значений, обои, пресет, ярлык, `state.json`), отказ от повторного
 применения при активной копии, `-Merge`, восстановление, которое падает на
 середине, и оставленный им журнал, полный цикл «применить → отказ → восстановить»
-на каждом из шести языков, проверка обновлений, локализация (все шесть таблиц,
-совпадение ключей и плейсхолдеров) и упаковка репозитория.
+на каждом из шести языков (все семь модулей), сбои самого восстановления —
+занятый файл, неудаляемое значение реестра, ключ с чужими данными, не
+возвращающиеся обои, — атомарная запись журнала и её аварийные пути, проверка
+обновлений, локализация (все шесть таблиц, совпадение ключей и плейсхолдеров) и
+упаковка репозитория.
 
 Число, которое печатает набор, — это число выполненных проверок; строкой ниже
 указано, сколько блоков `check()` в файле, потому что языковые блоки выполняются
@@ -355,16 +368,25 @@ Run **`Uninstall.cmd`** (or `-Restore`). In order, it:
 4. writes every tracked registry value back - newest first, with its original
    type (`DWord`, `String`, `Binary`, `MultiString`) - deletes the values that
    did not exist before, and re-reads each one to verify the write,
-5. removes the registry keys it created,
+5. removes the registry keys it created - **only while they are still empty**: a
+   key that has gained values or subkeys since (another program, or you) is left
+   in place, and the removal is verified before it is counted,
 6. puts the original wallpaper back: from the original path first, and only from
-   the copy in the state folder when that file is gone, with its old fit style,
+   the copy in the state folder when that file is gone, with its old fit style -
+   and fails loudly if a wallpaper existed but could not be restored,
 7. deletes `state.json` - **only when every step finished without an error**.
 
-If a step fails (winget is busy, a value refuses to be written) `state.json`
-stays, rewritten to hold just what is still left to undo. The app reports an
-incomplete restore and exits with `2`; running the restore again finishes the
-job. Restoring twice is harmless: the second run finds no backup and does
-nothing.
+If a step fails (winget is busy, a value refuses to be written, a file is locked
+by another program, the wallpaper cannot be put back) `state.json` stays,
+rewritten to hold just what is still left to undo. The app reports an incomplete
+restore and exits with `2`; running the restore again finishes the job.
+Restoring twice is harmless: the second run finds no backup and does nothing.
+
+Any entry counts as an active journal: values, keys, files, **packages**, and a
+recorded wallpaper or desktop shortcut. That is why a second apply is refused
+even after `-Only seelen`, which touches no registry value at all. The journal
+itself is written atomically (`.tmp` → `state.json`, the previous copy kept until
+the new one is confirmed), so a failed write never leaves you without a backup.
 
 The backup lives in `%LOCALAPPDATA%\macOSify` (`%APPDATA%`, `%TEMP%` and
 `~\.macOSify` are used as fallbacks on locked-down machines).
@@ -405,9 +427,12 @@ parsing, version comparison, the module catalogue, a full apply, resilience
 against failing packages and missing `winget`, the apply/restore round trip
 (exact registry state, value types, wallpaper, preset, shortcut, `state.json`),
 the refusal to re-apply over a live backup, `-Merge`, a restore that fails
-halfway and the journal it leaves behind, a full apply/guard/restore cycle in
-each of the six languages, the update check, localisation (all six tables, key
-and placeholder parity) and the repository's own packaging.
+halfway and the journal it leaves behind, a full apply/guard/restore cycle with
+all seven modules in each of the six languages, the restore's own failures
+(a locked file, a registry key that refuses to go, a key that gained foreign
+data, a wallpaper that cannot come back), the atomic journal write and both of
+its failure paths, the update check, localisation (all six tables, key and
+placeholder parity) and the repository's own packaging.
 
 The number the suite prints is the number of checks it executed; the line under
 it tells you how many `check()` blocks the file has, because the per-language

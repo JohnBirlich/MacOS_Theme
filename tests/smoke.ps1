@@ -77,7 +77,8 @@ Check 'dot-sourcing only defines functions' {
     . $scriptPath
     $after = @(Get-ChildItem -LiteralPath $Root -Force | ForEach-Object { $_.Name }) -join ','
     Assert ($before -eq $after) 'dot-sourcing changed the directory'
-    foreach ($fn in @('Invoke-Main', 'Invoke-Apply', 'Invoke-Restore', 'Get-Modules', 'T', 'Save-State')) {
+    foreach ($fn in @('Invoke-Main', 'Invoke-Apply', 'Invoke-Restore', 'Get-Modules', 'T', 'Save-State',
+                      'Test-JournalActive', 'Restore-BackedFile', 'Restore-BackedValue', 'New-TrackedKey')) {
         Assert ($null -ne (Get-Command $fn -CommandType Function -ErrorAction SilentlyContinue)) "function $fn was not defined"
     }
 }

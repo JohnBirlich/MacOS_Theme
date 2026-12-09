@@ -4,6 +4,59 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-09
+
+A reliability-only release: nothing new to look at, everything to trust. Every
+fix here is a way the restore could still lose or mislay user data.
+
+### Fixed
+
+- **A journal is recognised by everything in it, not just by registry entries.**
+  `Test-JournalActive` now counts values, keys, files **and packages**, and also
+  treats a recorded wallpaper or desktop shortcut as an active journal. A run
+  that only installed packages (`-Only seelen`, `-Only mica`, ...) writes no
+  registry value at all, so the previous check said "no backup here" and the
+  second apply threw the package record away - the restore then left the
+  installed package behind.
+- **A registry key is deleted with `DeleteSubKey` and verified, never with a
+  silenced `DeleteSubKeyTree`.** The old adapter swallowed every error, so the
+  restore could report a key as removed while it was still there - and the
+  recursive delete would have taken any subkeys another program had added. Now
+  the leaf is deleted on its own, the error is not suppressed, the absence is
+  checked afterwards, and a key that has gained values or subkeys since we
+  created it is left in place and reported.
+- **A file the theme created is only counted as removed when it is really gone.**
+  `Restore-BackedFile` used `Remove-Item -ErrorAction SilentlyContinue` and
+  nothing checked the result; a locked `settings.json` could fail quietly and the
+  journal was thrown away. The delete now uses `-ErrorAction Stop`, the path is
+  re-tested, and a failure keeps the entry in the journal.
+- **A wallpaper that cannot be put back now makes the restore incomplete.**
+  `Restore-Wallpaper` returning `$false` was only added to a message list, so a
+  real failure could still end with `Clear-State`. It is an error when there was
+  an original wallpaper, and merely a note when there was none - "no wallpaper
+  to restore" is not a failure.
+
+### Changed
+
+- **`Save-State` swaps the journal atomically.** The old code deleted
+  `state.json` before moving the temporary file into place; a failed move left
+  the user with no backup at all. It now writes the temporary file, swaps with
+  `[System.IO.File]::Replace` (atomic on NTFS, previous file kept as `.old`),
+  falls back to "copy aside, remove, move, put back on failure" for file systems
+  without an atomic replace, and verifies the result before reporting success.
+
+### Tests
+
+- 131 checks, including the seven scenarios the 1.3.0 review asked for:
+  re-applying a package-only journal, a created file that refuses to be deleted,
+  a registry key that refuses to be removed, a created key that gained another
+  program's values, a wallpaper that cannot be restored, `-Merge` on a
+  package-only journal, and both journal-write failure paths (atomic replace
+  unavailable, and a swap that fails half way).
+- The six-language lifecycle run now applies **all seven modules** (five
+  packages) on each language, not just `core` and `taskbar`, and asserts the
+  journal really lists them.
+
 ## [1.3.0] - 2026-12-09
 
 A hardening release: every finding of the 1.2.0 audit, plus CI. No new features -
@@ -160,6 +213,7 @@ First public release.
   lexer, parser and evaluator plus an in-memory registry, file system, `winget`
   and Explorer, covering an exact apply/restore round trip.
 
+[1.3.1]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.1
 [1.3.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.0
 [1.2.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.2.0
 [1.1.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.1.0

@@ -64,7 +64,7 @@ powershell -ExecutionPolicy Bypass -File tests\smoke.ps1
 
 ```bash
 git add -A
-git commit -m "macOSify 1.3.0 - make the restore trustworthy, add CI"
+git commit -m "macOSify 1.3.1 - a restore that cannot lose data"
 ```
 
 ## 4. Push
@@ -81,21 +81,21 @@ git branch -M main
 git push -u origin main
 ```
 
-## 5. Publish the release (done for v1.2.0 and v1.3.0 - keep for the next one)
+## 5. Publish the release (done for v1.2.0, v1.3.0 and v1.3.1 - keep for the next one)
 
 The app checks `https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest`
 and compares `tag_name` with its own version. Until a release exists the check
 reports "No published release found yet", which is expected and harmless.
 
 ```bash
-git tag -a v1.3.0 -m "macOSify 1.3.0"
-git push origin v1.3.0
-gh release create v1.3.0 \
-  --title "macOSify 1.3.0" \
-  --notes-file /tmp/release-notes-1.3.0.md
+git tag -a v1.3.1 -m "macOSify 1.3.1"
+git push origin v1.3.1
+gh release create v1.3.1 \
+  --title "macOSify 1.3.1" \
+  --notes-file /tmp/release-notes-1.3.1.md
 ```
 
-The tag must match the version in `MacOSify.ps1` (`1.3.0` in this tree), with or
+The tag must match the version in `MacOSify.ps1` (`1.3.1` in this tree), with or
 without the leading `v`. The comparison accepts both and works numerically, so
 `1.10.0` is correctly newer than `1.9.0`.
 
@@ -104,10 +104,10 @@ Pushing a `v*` tag also runs `.github/workflows/release.yml`, which builds
 workflow is unavailable, do it by hand:
 
 ```bash
-zip -r macOSify-1.3.0.zip MacOSify.ps1 Launch.cmd Uninstall.cmd \
+zip -r macOSify-1.3.1.zip MacOSify.ps1 Launch.cmd Uninstall.cmd \
   README.md CHANGELOG.md LICENSE lang assets
-sha256sum macOSify-1.3.0.zip > macOSify-1.3.0.zip.sha256
-gh release upload v1.3.0 macOSify-1.3.0.zip macOSify-1.3.0.zip.sha256
+sha256sum macOSify-1.3.1.zip > macOSify-1.3.1.zip.sha256
+gh release upload v1.3.1 macOSify-1.3.1.zip macOSify-1.3.1.zip.sha256
 ```
 
 ## 6. Repository settings worth setting once
