@@ -3,11 +3,13 @@
 # Lines starting with # are comments. Keep this file UTF-8 (no BOM).
 
 # ---------------------------------------------------------------- UI: header
-Ui.Subtitle=Ein macOS-Look für Windows 10 und 11 - vollständig rückgängig zu machen.
 
 # ------------------------------------------------------------ UI: module list
 Ui.ChooseModules=WAS INSTALLIERT WERDEN SOLL
 Ui.AddShortcut=Verknüpfung auf dem Desktop anlegen, um später zurückzusetzen
+Ui.Include=Beim nächsten Anwenden einbeziehen
+Ui.IncludeHint=Dies ist der Schalter für den links gewählten Eintrag.
+Ui.SelectedCount={0} von {1} ausgewählt
 
 # ------------------------------------------------------------------- UI: buttons
 Ui.Apply=Design anwenden

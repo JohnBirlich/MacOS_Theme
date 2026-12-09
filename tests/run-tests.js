@@ -209,7 +209,8 @@ function run(ctx, name, named, positional) {
 function runMain(ctx, switches = {}) {
   const defaults = {
     Apply: false, Restore: false, Only: '', Version: false, KeepOpen: false,
-    NoElevate: false, NoRestorePoint: false, NoExplorerRestart: false, Merge: false, Language: '',
+    NoElevate: false, NoRestorePoint: false, NoExplorerRestart: false, Merge: false,
+    SelfTest: false, Language: '',
   };
   const opts = Object.assign({}, defaults, switches);
   for (const [name, value] of Object.entries(opts)) ctx.scope.vars.set(name.toLowerCase(), value);
@@ -242,9 +243,9 @@ function seedDefaultMachine(host) {
 console.log('\nmacOSify test suite\n===================\n');
 
 console.log('Parsing and structure');
-check('the script parses completely (62 functions expected)', () => {
+check('the script parses completely (68 functions expected)', () => {
   const fnCount = AST.body.filter((s) => s.type === 'function').length;
-  assertEqual(fnCount, 62, 'function count');
+  assertEqual(fnCount, 68, 'function count');
 });
 
 check('the script is UTF-8 with a BOM, so 5.1 reads the localised text correctly', () => {
@@ -839,20 +840,85 @@ check('WinForms is loaded inside Show-Gui, not at file scope', () => {
   assert(addType > guiStart && addType < guiEnd, 'WinForms must be loaded by Show-Gui');
 });
 
-check('the GUI window is tall enough for seven rows, the log and the buttons', () => {
-  const heightMatch = SOURCE.match(/ClientSize = New-Object System\.Drawing\.Size\(\$W,\s*(\d+)\)/);
-  assert(heightMatch, 'ClientSize not found');
-  const height = Number(heightMatch[1]);
-  // window title bar is outside ClientSize; WinForms adds roughly 39px
-  assert(height >= 820, `client height ${height} is too small for 7 rows + log + footer`);
-  // rough layout budget, mirroring the code below it
-  const needed = 134 + 7 * 62 + 28 + 6 + 132 + 14 + 70;
-  assert(height >= needed, `client height ${height} < required ${needed}`);
+check('the macOS-style window fits seven rows, the log and the buttons', () => {
+  // The window is a sidebar plus a content pane now, so the check follows the
+  // layout: every control must land inside the client area, and the two big
+  // ones must not overlap.
+  const size = SOURCE.match(/ClientSize = New-Object System\.Drawing\.Size\(\$W, (\$H)\)/);
+  assert(size, 'ClientSize not found');
+  const H = Number((SOURCE.match(/\$H = (\d+)/) || [])[1] || 0);
+  assert(H > 0, 'the window height is not a constant any more');
+  const W = Number((SOURCE.match(/\$W = (\d+)/) || [])[1] || 0);
+  assert(W >= 900 && H >= 600, `window ${W}x${H} is too small for a sidebar and a content pane`);
+
+  const height = (name) => {
+    const m = SOURCE.match(new RegExp(name.replace(/\$/g, '\\$') + '\\s*=\\s*New-Object System\\.Drawing\\.Size\\(([^)]*)\\)'));
+    return m ? m[1] : null;
+  };
+  const point = (name) => {
+    // The argument is itself parenthesised, so a greedy run to the last ')' on
+    // the line is what is needed here, not a run to the first one.
+    const m = SOURCE.match(new RegExp(name.replace(/\$/g, '\\$') + '\\s*=\\s*New-Object System\\.Drawing\\.Point\\((.+)\\)\\s*$', 'm'));
+    return m ? m[1] : null;
+  };
+
+  // The log: 212px tall, starting at y=294.
+  assert(/294/.test(SOURCE) && /212/.test(SOURCE), 'the log box moved; update this check with it');
+  assert(294 + 212 < H - 60, 'the log pushes into the button row');
+
+  // The two buttons sit on one line at the bottom and must not overlap.
+  const applyX = point('$btnApply.Location');
+  const restoreX = point('$btnRestore.Location');
+  assert(applyX && restoreX, 'the footer buttons are not positioned');
+  // Evaluate the expressions instead of matching numbers in them: both buttons
+  // are laid out from the same right edge, so their offsets look alike.
+  const at = (expr) => {
+    // Point(x, y): keep the x part only
+    const code = expr.replace(/,\s*\d+\s*$/, '').replace(/\$W/g, String(W)).replace(/\$H/g, String(H));
+    if (!/^[\d\s+\-/.()]+$/.test(code)) { return null; }
+    return Function('return (' + code + ')')();
+  };
+  const applyLeft = at(applyX);
+  const restoreLeft = at(restoreX);
+  assert(applyLeft !== null && restoreLeft !== null, 'the footer buttons are no longer plain arithmetic');
+  assert(restoreLeft + 168 <= applyLeft, 'the Restore button overlaps the Apply button');
+  assert(applyLeft + 164 <= W - 24, 'the Apply button runs off the window');
+
+  // Seven rows of 48px from y=158 have to stay above the language link.
+  const sideLink = point('$linkLang.Location');
+  assert(/\$H - \d+/.test(sideLink), 'the language link should be pinned to the bottom of the sidebar');
+  assert(158 + 7 * 48 < H - 40, 'seven module rows do not fit above the language link');
 });
 
-check('the window is resizable-safe (fixed single border, no maximise)', () => {
-  assert(SOURCE.includes("$form.FormBorderStyle = 'FixedSingle'"), 'border style');
+check('the window is a real macOS window (frameless, rounded, draggable)', () => {
+  assert(SOURCE.includes("$form.FormBorderStyle = 'None'"), 'the frame must be ours, not the OS one');
+  assert(SOURCE.includes('$form.Region = New-RoundedRegion'), 'the window corners must be rounded');
   assert(SOURCE.includes('$form.MaximizeBox = $false'), 'maximise box');
+  // dragging: the sidebar and the heading both release the mouse capture
+  const drags = (SOURCE.match(/\[macOSify\.Win\]::SendMessage/g) || []).length;
+  assert(drags >= 2, 'the window must be draggable from the sidebar and from the heading');
+  // the traffic lights exist and do something
+  assert(SOURCE.includes("$trafficTips = @('Close', 'Minimize', 'Zoom')"), 'traffic lights');
+  assert(SOURCE.includes("if ($s.Tag -eq 'Close') { $s.FindForm().Close() }"), 'the red dot must close');
+});
+
+check('the icon ships with the app and is wired into the window', () => {
+  const ico = path.join(ROOT, 'assets', 'macosify.ico');
+  assert(fs.existsSync(ico), 'assets/macosify.ico is missing');
+  const raw = fs.readFileSync(ico);
+  assertEqual([raw[0], raw[1], raw[2], raw[3]], [0, 0, 1, 0], 'not an .ico file');
+  const count = raw.readUInt16LE(4);
+  assert(count >= 5, `the icon has only ${count} sizes; Windows picks from 16 to 256`);
+  const sizes = [];
+  for (let i = 0; i < count; i += 1) {
+    // ICONDIR is 6 bytes, then 16 bytes per entry.
+    const w = raw[6 + i * 16];
+    sizes.push(w === 0 ? 256 : w);
+  }
+  for (const want of [16, 32, 48, 128, 256]) {
+    assert(sizes.includes(want), `the icon has no ${want}px image`);
+  }
+  assert(SOURCE.includes("Join-Path $script:ScriptRoot 'assets\\macosify.ico'"), 'the window must load the icon from assets');
 });
 
 check('the update check runs on a timer, not on the startup path', () => {
