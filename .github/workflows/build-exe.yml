@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  # Also on pull requests: a packaging step that is only proven after the merge
+  # is a packaging step nobody has proven.
+  pull_request:
   workflow_dispatch:
 
 permissions:
