@@ -101,7 +101,9 @@ VER=$(sed -n "s/^\$script:AppVersion *= *'\([^']*\)'.*/\1/p" MacOSify.ps1)
 echo "$VER"
 git tag -a "v$VER" -m "macOSify $VER"
 git push origin "v$VER"
-gh release create "v$VER" --title "macOSify $VER" --notes-file "/tmp/release-notes-$VER.md"
+NOTES="${TMPDIR:-/tmp}/release-notes-$VER.md"
+[ -f "$NOTES" ] || printf 'macOSify %s\n' "$VER" > "$NOTES"   # or write real notes
+gh release create "v$VER" --title "macOSify $VER" --notes-file "$NOTES"
 ```
 
 `sed` rather than `grep -oP`, because GNU grep's `-P` is not everywhere (macOS
@@ -114,10 +116,17 @@ PowerShell 7, for a Windows machine without Git Bash:
 ```powershell
 $VER = (Select-String -Path MacOSify.ps1 -Pattern "^\`$script:AppVersion *= *'([^']*)'").Matches[0].Groups[1].Value
 $VER
+$notes = Join-Path $env:TEMP "release-notes-$VER.md"   # not /tmp: that is a Unix path
+if (-not (Test-Path $notes)) { Set-Content -Path $notes -Value "macOSify $VER" -Encoding utf8 }
 git tag -a "v$VER" -m "macOSify $VER"
 git push origin "v$VER"
-gh release create "v$VER" --title "macOSify $VER" --notes-file "/tmp/release-notes-$VER.md"
+gh release create "v$VER" --title "macOSify $VER" --notes-file $notes
 ```
+
+`$env:TEMP` rather than `/tmp`, and the notes file is created if it is absent:
+`gh` fails on a missing `--notes-file`, and a snippet that only works after you
+have prepared something else is not a snippet. To skip the file entirely, use
+`--generate-notes`.
 
 The suite fails if `PUSH.md` or `README.md` quotes a version that is not the
 one in `MacOSify.ps1`, so a stale example cannot reach a release again.
@@ -160,7 +169,7 @@ gh release upload "v$VER" "macOSify-$VER.zip" "macOSify-$VER.zip.sha256"
   `gh api` line *into* the JSON file and does nothing.
 
 ```bash
-cat > /tmp/ruleset.json <<'JSON'
+cat > "${TMPDIR:-/tmp}/ruleset.json" <<'JSON'
 {
   "name": "protect-main",
   "target": "branch",
@@ -185,7 +194,7 @@ cat > /tmp/ruleset.json <<'JSON'
   ]
 }
 JSON
-gh api -X POST repos/JohnBirlich/MacOS_Theme/rulesets --input /tmp/ruleset.json
+gh api -X POST repos/JohnBirlich/MacOS_Theme/rulesets --input "${TMPDIR:-/tmp}/ruleset.json"
 ```
 
 **...or** use the older branch-protection API, which takes the same single check:

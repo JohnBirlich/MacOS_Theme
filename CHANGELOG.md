@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.3.7] - 2026-12-09
+
+The three findings from the 1.3.6 review. All three were right, including one
+where the suite was fouling the machine it ran on.
+
+### Fixed
+
+- **The PowerShell snippet in `PUSH.md` §5 was not portable.** It passed
+  `--notes-file "/tmp/release-notes-$VER.md"` - a Unix path on Windows - and
+  never created the file, so `gh` would fail on a machine without it. It now
+  uses `Join-Path $env:TEMP` and creates the notes file when absent, with
+  `--generate-notes` offered as the no-file option.
+- **The suite wrote `/tmp/ruleset.json` on the machine running it**, twice, and
+  cleaned up only its own directories. `cat` was not stubbed. The block now
+  writes to `${TMPDIR:-/tmp}`, which is already redirected into a throwaway
+  directory, `cat` is stubbed like the rest, and a check refuses any bare
+  `/tmp/...` path in `PUSH.md`.
+
+### Tests
+
+- The Windows (no-bash) path now walks each block line by line instead of
+  collecting all assignments first. A variable that is set *after* the line that
+  reads it - the §7 bug moved two lines down - is caught there too, not only by
+  the real shell on Ubuntu. Verified by mutation on both paths.
+- Reverting `${TMPDIR:-/tmp}` to `/tmp/ruleset.json` fails the suite.
+- 149 checks; no new blocks were added, two existing ones became stricter.
+
 ## [1.3.6] - 2026-12-09
 
 `PUSH.md` is executed by the suite now. Three documentation defects came out of
@@ -392,6 +419,7 @@ First public release.
   lexer, parser and evaluator plus an in-memory registry, file system, `winget`
   and Explorer, covering an exact apply/restore round trip.
 
+[1.3.7]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.7
 [1.3.6]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.6
 [1.3.5]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.5
 [1.3.4]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.4
