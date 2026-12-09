@@ -4,6 +4,46 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.3.2] - 2026-12-09
+
+The two P2 findings of the 1.3.1 review, plus the CI and release nits. Again a
+reliability release: nothing new to look at.
+
+### Fixed
+
+- **A crash no longer costs the journal.** `Save-State` moves the previous file
+  aside (`.old`) before swapping in the new one; a power loss in that window left
+  the backup on disk but `Get-SavedState` only ever looked at `state.json`. It now
+  falls back to `.old` when the main file is missing **or unreadable**, puts the
+  recovered copy back as `state.json`, and says so in the log. `Clear-State`
+  removes the `.old` copy too, so a finished restore leaves nothing behind.
+- **A partially restored run can be repeated without tripping over its own
+  work.** `UninstallPackage` now treats "the package is not installed" as a
+  finished step; with idempotent removal, a second restore after a partial run
+  does not fail on the package the first attempt already removed. If winget
+  reports success but the package is still listed, that is reported as a
+  leftover instead of being believed.
+
+### Changed
+
+- `Unreadable` and recovery messages are localised in all six languages
+  (`Log.StateRecovered`, `Log.StateRecoveryUnpersisted`, two placeholders in
+  `Log.StateUnreadable`).
+- CI moved to `actions/checkout@v5`, which runs on a supported Node runtime
+  instead of the Node 20 one GitHub is retiring.
+- `PUSH.md` documents tag signing: GitHub signs the merge commits it creates, but
+  a tag pushed from a machine without a key is unsigned. The steps to sign (and
+  to verify) are written down instead of promised.
+
+### Tests
+
+- 136 checks. New: a crash between "old journal moved aside" and "new file in
+  place" (registry returns to its exact pre-theme state), a damaged
+  `state.json` falling back to `.old`, a half-finished restore whose partial
+  journal could not be saved (the already-removed package counts as done the
+  second time), an already-absent package in the journal, and a winget that
+  claims to uninstall a package it leaves installed.
+
 ## [1.3.1] - 2026-12-09
 
 A reliability-only release: nothing new to look at, everything to trust. Every
@@ -213,6 +253,7 @@ First public release.
   lexer, parser and evaluator plus an in-memory registry, file system, `winget`
   and Explorer, covering an exact apply/restore round trip.
 
+[1.3.2]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.2
 [1.3.1]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.1
 [1.3.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.0
 [1.2.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.2.0

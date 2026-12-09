@@ -233,9 +233,9 @@ function seedDefaultMachine(host) {
 console.log('\nmacOSify test suite\n===================\n');
 
 console.log('Parsing and structure');
-check('the script parses completely (61 functions expected)', () => {
+check('the script parses completely (62 functions expected)', () => {
   const fnCount = AST.body.filter((s) => s.type === 'function').length;
-  assertEqual(fnCount, 61, 'function count');
+  assertEqual(fnCount, 62, 'function count');
 });
 
 check('the script is UTF-8 with a BOM, so 5.1 reads the localised text correctly', () => {
@@ -1132,6 +1132,103 @@ check('a full apply, re-apply guard and restore run headless in every shipped la
     const restoreLog = ctx.host.fs.read(logPath) || '';
     assert(restoreLog.includes(localized[code].restore), `${code}: the restore log speaks ${code}`);
   }
+});
+
+// ---------------------------------------------------------------------------
+console.log('\nAudit fixes 1.3.2: crash recovery and idempotent uninstall');
+
+check('a crash between "old journal moved aside" and "new one in place" still restores', () => {
+  const ctx = boot({ config: { noAtomicReplace: true } });
+  seedDefaultMachine(ctx.host);
+  const pristine = ctx.host.registry.snapshot();
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  const statePath = dir + 'state.json';
+  const journal = ctx.host.fs.read(statePath);
+
+  // Exactly what a power loss leaves behind: the old journal is in .old, the
+  // new one is only in .tmp, and state.json is gone.
+  ctx.host.fs.write(dir + 'state.json.old', journal);
+  ctx.host.fs.write(dir + 'state.json.tmp', '{"half":');
+  ctx.host.fs.delete(statePath);
+  assert(!ctx.host.fs.exists(statePath), 'the main file is missing');
+
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), true, 'the restore found the .old journal and completed');
+  assertEqual(ctx.host.registry.snapshot(), pristine, 'the registry is back to its original state');
+  assert(!ctx.host.fs.exists(statePath), 'the journal is cleared afterwards');
+  assert(!ctx.host.fs.exists(dir + 'state.json.old'), 'the .old copy goes with it');
+});
+
+check('a damaged state.json falls back to the .old copy instead of losing the backup', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  const pristine = ctx.host.registry.snapshot();
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  const statePath = dir + 'state.json';
+  ctx.host.fs.write(dir + 'state.json.old', ctx.host.fs.read(statePath));
+  ctx.host.fs.write(statePath, '{ this is not json');   // a truncated write
+
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), true, 'the .old journal was replayed');
+  assertEqual(ctx.host.registry.snapshot(), pristine, 'registry restored');
+});
+
+check('a half-finished restore does not try to uninstall an already removed package', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['seelen', 'mica'], SkipRestorePoint: true, SkipExplorerRestart: true });
+
+  // Seelen goes, Mica refuses; then the partial journal cannot be written.
+  ctx.host.config.packageUninstallFails['MicaForEveryone.MicaForEveryone'] = 1;
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  ctx.host.config.moveFailsTo = [dir + 'state.json'];
+  const first = run(ctx, 'Invoke-Restore');
+  ctx.host.config.moveFailsTo = [];
+  assertEqual(first.get('Complete'), false, 'the first attempt is incomplete');
+  // the save failed, so the whole original journal is still on disk
+  const stillThere = JSON.parse(ctx.host.fs.read(dir + 'state.json'));
+  assertEqual(stillThere.Packages.length, 2, 'both packages are still journaled');
+
+  // Second run: Seelen is gone already and must count as done, not as a failure.
+  ctx.host.config.packageUninstallFails['MicaForEveryone.MicaForEveryone'] = 0;
+  const second = run(ctx, 'Invoke-Restore');
+  assertEqual(second.get('Complete'), true, 'the second attempt completes');
+  assertEqual(second.get('RemovedPackages'), 2, 'both steps are counted as done');
+  assertEqual(ctx.host.config.installedPackages.length, 0, 'nothing is left installed');
+});
+
+check('an already absent package is a finished step, not an error', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  // a journal that lists a package the user has already removed by hand
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  ctx.host.fs.write(dir + 'state.json', JSON.stringify({
+    App: 'macOSify', Version: '1.3.2', StateVer: 2, AppliedAt: '2026-12-09T00:00:00Z',
+    Modules: [], Packages: ['RamenSoftware.Windhawk'], Values: [], Keys: [], Files: [],
+    Wallpaper: { OriginalPath: null, BackupPath: null }, Shortcut: null,
+  }));
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), true, 'nothing to do is a complete restore');
+  assertEqual(result.get('Errors').length, 0, 'no error is invented');
+  assert(!ctx.host.fs.exists(dir + 'state.json'), 'journal cleared');
+});
+
+check('a package winget claims to remove but does not is reported', () => {
+  const ctx = boot({ config: { uninstallLies: true } });
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['mica'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  // winget exits 0 but the package stays listed: the restore must not believe it
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), false, 'the lie is caught');
+  assertEqual(result.get('Errors'), ['MicaForEveryone.MicaForEveryone'], 'the package is reported');
 });
 
 // ---------------------------------------------------------------------------

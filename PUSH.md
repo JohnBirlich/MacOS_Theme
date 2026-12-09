@@ -142,3 +142,30 @@ gh release upload v1.3.1 macOSify-1.3.1.zip macOSify-1.3.1.zip.sha256
   `*.ps1 text eol=crlf`.
 * The wallpaper is a generated gradient, so there is no third-party image
   licence to worry about. The project itself stays GPL-3.0-or-later.
+
+## 7. Signing tags (still manual)
+
+GitHub signs the merge commits it creates itself, but an annotated tag pushed
+from a laptop is only signed if the machine has a signing key. If `git tag -v
+v1.x.y` says "no signature found", that is why. To sign releases with your own
+key:
+
+```bash
+# once, on the machine that holds the key
+git config --global user.signingkey <KEY-ID>
+git config --global tag.gpgsign true
+
+# from then on a tag is signed automatically
+git tag -a v1.3.2 -m "macOSify 1.3.2"
+git push origin v1.3.2
+```
+
+Verify a published tag with:
+
+```bash
+git fetch --tags
+git tag -v v1.3.2
+```
+
+CI cannot do this for you: the private key would have to live in the repository's
+secrets, which is a bigger risk than an unsigned tag.
