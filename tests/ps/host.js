@@ -158,6 +158,8 @@ function buildHost(options = {}) {
     wingetAvailable: true,
     packageInstallFails: {},
     packageUninstallFails: {},
+    // winget exits 0 but the package does not actually go away.
+    uninstallLies: false,
     // A package shows up as already installed (in `winget list`) or gets
     // installed by us. Mutable: installing adds to it, uninstalling removes.
     installedPackages: [],
@@ -325,7 +327,7 @@ function buildHost(options = {}) {
             const pkgId = argv[argv.indexOf('--id') + 1];
             calls.uninstalled.push(pkgId);
             if (config.packageUninstallFails[pkgId]) return { ExitCode: config.packageUninstallFails[pkgId] };
-            config.installedPackages = config.installedPackages.filter((p) => p !== pkgId);
+            if (!config.uninstallLies) config.installedPackages = config.installedPackages.filter((p) => p !== pkgId);
             return { ExitCode: 0 };
           }
           if (argv[0] === 'list') {
@@ -646,7 +648,7 @@ function buildHost(options = {}) {
       }
       if (argv[0] === 'uninstall') {
         calls.uninstalled.push(pkgId);
-        config.installedPackages = config.installedPackages.filter((p) => p !== pkgId);
+        if (!config.uninstallLies) config.installedPackages = config.installedPackages.filter((p) => p !== pkgId);
         return [];
       }
       return [];

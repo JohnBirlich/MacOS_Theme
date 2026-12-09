@@ -94,7 +94,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:AppName     = 'macOSify'
-$script:AppVersion  = '1.3.1'
+$script:AppVersion  = '1.3.2'
 $script:ProjectUrl  = 'https://github.com/JohnBirlich/MacOS_Theme'
 $script:IssuesUrl   = 'https://github.com/JohnBirlich/MacOS_Theme/issues/new/choose'
 $script:ReleasesApi = 'https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest'
@@ -359,6 +359,7 @@ function Get-StateDir {
 
 $script:StateDir  = Get-StateDir
 $script:StateFile = Join-Path $script:StateDir 'state.json'
+$script:StateOldFile = $script:StateFile + '.old'
 $script:BackupDir = Join-Path $script:StateDir 'backup'
 
 # ---------------------------------------------------------------------------
@@ -960,9 +961,15 @@ function New-NativeSystem {
         }
 
         UninstallPackage = {
+            <#
+                Remove a package. "It is not there" counts as done: a restore
+                repeats its steps after a partial run, so an already-removed
+                package must not fail the second attempt.
+            #>
             param($PackageId)
             $winget = Get-Command 'winget.exe' -ErrorAction SilentlyContinue
             if (-not $winget) { return $false }
+            if (-not (& $script:System.IsPackageInstalled $PackageId)) { return $true }
             $arguments = @(
                 'uninstall', '--id', $PackageId, '--exact',
                 '--silent', '--accept-source-agreements', '--disable-interactivity'
@@ -1114,16 +1121,46 @@ function Restore-Wallpaper {
 # State file
 # ---------------------------------------------------------------------------
 
-function Get-SavedState {
-    if (-not (Test-Path -LiteralPath $script:StateFile)) { return $null }
+function Read-StateFile {
+    <# Read and parse one journal file. $null when it is absent or unreadable. #>
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
     try {
-        $raw = Get-Content -LiteralPath $script:StateFile -Raw -Encoding UTF8
+        $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
         if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
         return ($raw | ConvertFrom-Json)
     } catch {
-        Write-Log (T 'Log.StateUnreadable' -Value $_.Exception.Message) -Level Warn
+        Write-Log (T 'Log.StateUnreadable' -Value @($Path, $_.Exception.Message)) -Level Warn
         return $null
     }
+}
+
+function Get-SavedState {
+    <#
+        The journal to replay.
+
+        The main file wins. If it is missing or unreadable - the exact state a
+        crash leaves behind between "the old journal was moved aside" and "the
+        new one is in place" - the .old copy written by Save-State is used
+        instead, and put back as the main file so the next run is ordinary.
+        Nothing is ever silently dropped for want of a file name.
+    #>
+    $state = Read-StateFile -Path $script:StateFile
+    if ($null -ne $state) { return $state }
+
+    $state = Read-StateFile -Path $script:StateOldFile
+    if ($null -eq $state) { return $null }
+
+    Write-Log (T 'Log.StateRecovered' -Value $script:StateOldFile) -Level Warn
+    try {
+        Copy-Item -LiteralPath $script:StateOldFile -Destination $script:StateFile -Force
+    } catch {
+        # Replaying the .old file is what matters; a failed copy only means the
+        # next run has to recover it again.
+        Write-Log (T 'Log.StateRecoveryUnpersisted' -Value $_.Exception.Message) -Level Warn
+    }
+    return $state
 }
 
 function Get-JournalCount {
@@ -1171,7 +1208,7 @@ function Save-State {
     Ensure-Directory $script:StateDir
     $json = $State | ConvertTo-Json -Depth 10
     $tmp = $script:StateFile + '.tmp'
-    $old = $script:StateFile + '.old'
+    $old = $script:StateOldFile
 
     # Write, then swap atomically where the file system allows it. The previous
     # journal is never deleted before its replacement is confirmed: it is either
@@ -1214,8 +1251,12 @@ function Save-State {
 }
 
 function Clear-State {
-    if (Test-Path -LiteralPath $script:StateFile) {
-        Remove-Item -LiteralPath $script:StateFile -Force
+    # The .old copy is only a lifeline for an interrupted Save-State; once the
+    # restore has verified clean it must not come back as a phantom journal.
+    foreach ($path in @($script:StateFile, $script:StateOldFile)) {
+        if (Test-Path -LiteralPath $path) {
+            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 
@@ -1694,7 +1735,18 @@ function Invoke-Restore {
         if ([string]::IsNullOrWhiteSpace([string]$pkg)) { continue }
         Write-Log (T 'Log.Uninstalling' -Value $pkg) -Level Step
         try {
+            # Already gone is a success: the journal repeats after a partial run
+            # and the package may have been removed by the previous attempt.
+            $alreadyGone = -not (& $script:System.IsPackageInstalled $pkg)
             if (& $script:System.UninstallPackage $pkg) {
+                if (-not $alreadyGone -and (& $script:System.IsPackageInstalled $pkg)) {
+                    # winget said yes but the package is still listed: report it
+                    # rather than claiming the step is done.
+                    Write-Log (T 'Log.UninstallSoftFailed' -Value $pkg) -Level Warn
+                    $packagesLeft += $pkg
+                    $result.Errors += $pkg
+                    continue
+                }
                 $result.RemovedPackages++
             } else {
                 Write-Log (T 'Log.UninstallSoftFailed' -Value $pkg) -Level Warn

@@ -158,6 +158,13 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Version
 применение запрещено и после `-Only seelen`, который вообще не трогает реестр.
 Сам журнал пишется атомарно (`.tmp` → `state.json`, прежняя копия сохраняется до
 подтверждения), так что сбой записи не оставляет вас без резервной копии.
+Если компьютер выключился ровно в момент замены, основной файл может
+отсутствовать или быть нечитаемым — тогда восстановление возьмёт копию
+`state.json.old` и вернёт её на место.
+
+Удаление пакетов идемпотентно: «пакет уже отсутствует» считается выполненным
+шагом, поэтому повторное восстановление после частичного сбоя не спотыкается о
+собственную работу.
 
 Копия лежит в `%LOCALAPPDATA%\macOSify` (запасные пути — `%APPDATA%`, `%TEMP%`,
 `~\.macOSify`).
@@ -387,6 +394,12 @@ recorded wallpaper or desktop shortcut. That is why a second apply is refused
 even after `-Only seelen`, which touches no registry value at all. The journal
 itself is written atomically (`.tmp` → `state.json`, the previous copy kept until
 the new one is confirmed), so a failed write never leaves you without a backup.
+If the machine dies in that instant, the main file can be missing or unreadable -
+the restore then takes the `state.json.old` copy and puts it back in place.
+
+Package removal is idempotent: "this package is not installed any more" counts as
+a finished step, so repeating a restore after a partial failure does not trip
+over its own earlier work.
 
 The backup lives in `%LOCALAPPDATA%\macOSify` (`%APPDATA%`, `%TEMP%` and
 `~\.macOSify` are used as fallbacks on locked-down machines).

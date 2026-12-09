@@ -19,7 +19,9 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         node: ['18', '22']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      # checkout v5 and setup-node v4 both run on a supported Node runtime;
+      # v4 of checkout still used the Node 20 runtime GitHub is retiring.
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
@@ -39,7 +41,7 @@ jobs:
     name: Windows PowerShell smoke checks
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Smoke checks on Windows PowerShell 5.1
         shell: powershell
         run: .\tests\smoke.ps1
@@ -51,7 +53,7 @@ jobs:
     name: Parse the script with the real PowerShell parser
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Parse
         shell: pwsh
         run: |
