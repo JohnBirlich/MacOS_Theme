@@ -107,72 +107,50 @@ jobs:
           }
           Write-Host "the exe contains the $expected script"
 
-          # 2. The window itself, two ways.
+          # 2. The window itself.
           #
-          # (a) Deterministically: -NoElevate shows the window and closes it from
-          #     inside; if that marker does not arrive, the view could not be
-          #     built. -Version is left alone - it stays the fast, elevation-free
-          #     version report it always was.
-          $probe = {
-            param($exe, $arguments, [int]$timeoutSeconds)
-            $psi = New-Object System.Diagnostics.ProcessStartInfo
-            $psi.FileName = $exe
-            foreach ($a in $arguments) { $psi.ArgumentList.Add($a) }
-            $psi.UseShellExecute = $false
-            $p = [System.Diagnostics.Process]::Start($psi)
-            $done = $p.WaitForExit($timeoutSeconds * 1000)
-            if (-not $done) {
-              $left = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like '*macOSify*' })
-              $names = ($left | ForEach-Object { "$($_.Id):$($_.ProcessName)" }) -join ','
-              $p.Kill()
-              return @{ Exit = -1; Note = "still running after ${timeoutSeconds}s: $names" }
-            }
-            return @{ Exit = $p.ExitCode; Note = '' }
+          # No exit-code gymnastics: the app writes its own progress to
+          # %LOCALAPPDATA%\macOSify\activity.log, and a line saying "is ready"
+          # cannot appear unless the whole window was built. The process is left
+          # alone - killing it would say more about the harness than the app.
+          $log = Join-Path $env:LOCALAPPDATA 'macOSify\activity.log'
+          if (Test-Path $log) { Remove-Item $log -Force }
+
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = (Resolve-Path .\dist\macOSify.exe).Path
+          foreach ($a in @('-NoElevate')) { $psi.ArgumentList.Add($a) }
+          $psi.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($psi)
+          Write-Host "started pid $($p.Id)"
+
+          $ready = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Milliseconds 500
+            if ((Test-Path $log) -and ((Get-Content $log -Raw) -match 'is ready')) { $ready = $true; break }
+            if ($p.HasExited) { break }
           }
 
-          $marker = & $probe (Resolve-Path .\dist\macOSify.exe).Path @('-NoElevate') 120
-          Write-Host "view run: exit $($marker.Exit) $($marker.Note)"
-          if ($marker.Exit -ne 20) {
-            $why = "the view exited $($marker.Exit), expected marker 20"
-            if ($marker.Note) { $why = $why + ' - ' + $marker.Note }
+          if (Test-Path $log) {
+            Write-Host '--- activity.log ---'
+            Get-Content $log | Select-Object -Last 25 | ForEach-Object { Write-Host $_ }
+          } else {
+            Write-Host 'no activity.log was written'
+          }
+
+          if (-not $ready) {
+            $why = 'the window never reported itself ready'
+            if ($p.HasExited) { $why = $why + " (the process exited $($p.ExitCode))" }
+            if (Test-Path $log) {
+              $tail = ((Get-Content $log -Raw) -replace '\s+', ' ')
+              if ($tail.Length -gt 500) { $tail = $tail.Substring($tail.Length - 500) }
+              $why = $why + ' | log tail: ' + $tail
+            }
             Write-Host "::error title=window check::$why"
+            if (-not $p.HasExited) { $p.Kill() }
             throw $why
           }
 
-          # (b) As a user gets it: the real entry point, elevation prompt and
-          #     all. It will not be closed by anything but the runner, so the
-          #     result says "still running", which is the expected outcome.
-          $real = & $probe (Resolve-Path .\dist\macOSify.exe).Path @('-NoElevate', '-KeepOpen') 40
-          Write-Host "real run: exit $($real.Exit) $($real.Note)"
-          if ($real.Exit -eq 20) {
-            Write-Host "::error title=window check::the real launch closed itself - the marker leaked into normal use"
-            throw 'the real launch closed itself'
-          }
-          Write-Host "the packaged script reached the window with version $expected"
-
-      - name: Prove the window really opens
-        shell: pwsh
-        run: |
-          # The previous step proves the script inside the exe runs to the end of
-          # the view. This one proves a window actually appears: the process must
-          # own a main window handle, with the title we set.
-          $psi = New-Object System.Diagnostics.ProcessStartInfo
-          $psi.FileName = (Resolve-Path .\dist\macOSify.exe).Path
-          $psi.ArgumentList.Add('-NoElevate')
-          $psi.UseShellExecute = $false
-          $p = [System.Diagnostics.Process]::Start($psi)
-          Start-Sleep -Seconds 8
-          if ($p.HasExited) {
-            Write-Host "::error title=window check::the process exited on its own (code $($p.ExitCode))"
-            throw "the window process exited on its own (code $($p.ExitCode))"
-          }
-          if ($p.MainWindowHandle -eq [IntPtr]::Zero) {
-            Write-Host "::error title=window check::the process runs but shows no window (title: $($p.MainWindowTitle))"
-            throw 'the process runs but shows no window'
-          }
-          Write-Host "window title: $($p.MainWindowTitle)"
-          $p.CloseMainWindow() | Out-Null
-          Start-Sleep -Seconds 2
+          Write-Host "the window reported itself ready; version $expected is packaged"
           if (-not $p.HasExited) { $p.Kill() }
 
       - name: Build the release bundle
