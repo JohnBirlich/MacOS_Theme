@@ -108,15 +108,18 @@ jobs:
           Write-Host "the exe contains the $expected script"
 
           # 2. The window itself: the app builds a real window, takes it down and
-          #    writes what happened to %TEMP%\macosify-selftest.log. The file is
-          #    the evidence - a packaged exe has no console to read, and a CI step
-          #    that hangs waiting for one teaches nobody anything.
+          #    writes what happened to %TEMP%\macosify-selftest.log. It runs the
+          #    console twin of the same package, because a GUI-subsystem exe
+          #    reports an early failure as a modal message box and never returns
+          #    - which is exactly the hang this check used to produce. The
+          #    shipped exe differs only in its PE subsystem, and that is verified
+          #    in the step above.
           $report = Join-Path ([System.IO.Path]::GetTempPath()) 'macosify-selftest.log'
           if (Test-Path $report) { Remove-Item $report -Force }
 
           $psi = New-Object System.Diagnostics.ProcessStartInfo
-          $psi.FileName = (Resolve-Path .\dist\macOSify.exe).Path
-          foreach ($a in @('-SelfTest')) { $psi.ArgumentList.Add($a) }
+          $psi.FileName = (Resolve-Path .\dist\macOSify-console.exe).Path
+          foreach ($a in @('-SelfTest', '-NoElevate')) { $psi.ArgumentList.Add($a) }
           $psi.UseShellExecute = $false
           $psi.RedirectStandardOutput = $true
           $psi.RedirectStandardError = $true
