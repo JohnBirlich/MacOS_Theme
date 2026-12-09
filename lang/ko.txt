@@ -1,0 +1,113 @@
+# macOSify - Korean strings
+# 형식: Key=Text. {0}, {1} 등의 자리 표시자는 T 함수가 채웁니다.
+# #으로 시작하는 줄은 주석입니다. UTF-8(BOM 없음)로 저장하세요.
+
+# ---------------------------------------------------------------- UI: header
+Ui.Subtitle=Windows 10/11을 macOS 스타일로. 언제든 완전히 되돌릴 수 있습니다.
+
+# ------------------------------------------------------------ UI: module list
+Ui.ChooseModules=설치할 항목 선택
+Ui.AddShortcut=나중에 되돌릴 수 있도록 바탕 화면에 바로 가기 만들기
+
+# ------------------------------------------------------------------- UI: buttons
+Ui.Apply=테마 적용
+Ui.Restore=Windows 되돌리기
+Ui.Working=작업 중입니다. 몇 분 걸릴 수 있습니다.
+Ui.Restoring=되돌리는 중…
+Ui.Done=완료했습니다. macOS에 오신 것을 환영합니다.
+Ui.NeedAttention={0}개 항목을 확인해야 합니다. 로그를 보세요.
+Ui.WentWrong=문제가 발생했습니다. 로그를 보세요.
+Ui.SelectOne=최소 하나는 선택하세요.
+Ui.ConfirmRestore=설치한 구성 요소를 제거하고 원래 설정으로 되돌릴까요?
+Ui.Restored=되돌렸습니다. 로그아웃하면 완료됩니다.
+Ui.RestoreFailed=되돌리지 못했습니다. 로그를 보세요.
+Ui.Ready={0} v{1} 준비 완료. "테마 적용"을 누르기 전에는 아무것도 바뀌지 않습니다.
+
+# --------------------------------------------------------------- console / log
+Log.WallpaperNone=직접 설정한 배경 화면이 없어 백업할 것이 없습니다.
+Log.WallpaperMissing=현재 배경 화면 파일이 없습니다({0}). 경로만 기억합니다.
+Log.WallpaperBacked=배경 화면을 백업했습니다({0}).
+Log.WallpaperBackupFailed=배경 화면을 백업하지 못했습니다: {0}
+Log.WallpaperGone=원래 배경 화면을 더 이상 사용할 수 없어 현재 배경 화면을 유지합니다.
+Log.WallpaperRestored=원래 배경 화면을 복원했습니다.
+Log.WallpaperRestoreFailed=배경 화면을 복원하지 못했습니다: {0}
+Log.StateUnreadable=백업 파일을 읽을 수 없어 무시합니다: {0}
+Log.StateSaved=백업을 {0}에 기록했습니다
+Log.WallpaperSet=배경 화면을 Sonoma 그라데이션으로 설정했습니다.
+Log.WallpaperAssetMissing={0}에 배경 화면 파일이 없어 현재 배경 화면을 유지합니다.
+Log.DarkMode=다크 모드와 투명 효과를 켰습니다.
+Log.Accent=강조 색을 macOS 블루 #0A84FF로 설정했습니다(ABGR {0}).
+Log.Taskbar=작업 표시줄을 가운데 정렬하고 위젯, 채팅, 작업 보기를 숨겼습니다.
+Log.PackagesDisabled=이번 실행에서는 패키지 설치가 비활성화되어 있습니다.
+Log.SeelenInstalled=Seelen UI를 설치했습니다.
+Log.SeelenHint=Seelen: 설정에서 Dock과 상단 막대를 켜세요(첫 실행 마법사).
+Log.TranslucentInstalled=TranslucentTB를 설치했습니다.
+Log.TranslucentKept=TranslucentTB에 이미 설정이 있어 그대로 둡니다.
+Log.TranslucentPreset=TranslucentTB 아크릴 프리셋을 기록했습니다.
+Log.MicaInstalled=Mica For Everyone을 설치했습니다.
+Log.MicaHint=Mica: 창에서 기본 배경을 Acrylic으로 설정하세요.
+Log.PowerToysInstalled=PowerToys를 설치했습니다.
+Log.WindhawkInstalled=Windhawk를 설치했습니다.
+Log.Started={0} v{1}
+Log.Selected=선택: {0}
+Log.EarlierBackup=이전 백업이 있어 덮어씁니다. 직전 적용을 취소하려면 먼저 "Windows 되돌리기"를 실행하세요.
+Log.CreatingRestorePoint=시스템 복원 지점을 만드는 중…
+Log.RestorePointCreated=복원 지점을 만들었습니다.
+Log.NoRestorePoint=복원 지점을 만들지 못했습니다({0}). 계속 진행합니다. 파일 백업은 그대로 만들어집니다.
+Log.BackingUp=배경 화면과 현재 설정을 백업하는 중…
+Log.WebView2Missing=WebView2 런타임이 없습니다. Seelen UI에 필요합니다(winget install Microsoft.EdgeWebView2Runtime).
+Log.ModuleFailed="{0}" 실패: {1}
+Log.ShortcutCreated=바탕 화면 바로 가기를 만들었습니다: {0}
+Log.ShortcutSkipped=바로 가기를 건너뛰었습니다: {0}이(가) 없습니다.
+Log.ShortcutSkippedReason=바로 가기를 건너뛰었습니다: {0}
+Log.RestartingExplorer=변경 사항이 보이도록 탐색기를 다시 시작하는 중…
+Log.ExplorerRestarted=탐색기를 다시 시작했습니다.
+Log.ExplorerFailed=탐색기를 자동으로 다시 시작하지 못했습니다: {0}
+Log.FinishedAttention=완료했지만 {0}개 항목을 확인해야 합니다.
+Log.AllDone=완료했습니다. macOS에 오신 것을 환영합니다.
+Log.Restoring=Windows를 되돌리는 중…
+Log.NoBackup=백업을 찾지 못했습니다. 이 PC는 macOSify로 설정된 적이 없어 되돌릴 것이 없습니다.
+Log.Uninstalling={0} 제거 중
+Log.UninstallSoftFailed=winget이 {0}을(를) 제거하지 못했습니다. 설정 > 앱에서 직접 제거하세요.
+Log.UninstallFailed={0} 제거 실패: {1}
+Log.CleanupFailed="{0}" 정리 실패: {1}
+Log.ShortcutRemoved=바탕 화면 바로 가기를 삭제했습니다.
+Log.ShortcutRemoveFailed=바로 가기를 삭제하지 못했습니다: {0}
+Log.ValueRestoreFailed={0}\{1}을(를) 복원하지 못했습니다: {2}
+Log.RegistryRestored=레지스트리를 복원했습니다: 값 {0}개 복원, {1}개 삭제.
+Log.RestoreComplete=복원이 끝났습니다. 로그아웃하거나 탐색기를 다시 시작하면 작업 표시줄이 돌아옵니다.
+Log.RevertKeptTranslucent=TranslucentTB 설정은 macOSify가 만든 것이 아니어서 그대로 둡니다.
+
+# -------------------------------------------------------------- update check
+Update.None=아직 공개된 릴리스가 없습니다.
+Update.Available=버전 {0}을(를) 사용할 수 있습니다.
+Update.Current=최신 버전을 사용 중입니다({0}).
+Update.Unreachable=업데이트를 확인할 수 없습니다: {0}
+
+# --------------------------------------------------------------- modules: text
+Module.core.Title=macOS Sonoma 스타일
+Module.core.Detail=배경 화면, 다크 모드, macOS 블루 강조 색, 투명 효과
+Module.taskbar.Title=작업 표시줄과 셸
+Module.taskbar.Detail=아이콘 가운데 정렬, 위젯/채팅/작업 보기 끔, 검색은 아이콘으로
+Module.seelen.Title=Dock과 메뉴 막대
+Module.seelen.Detail=Seelen UI: 떠 있는 Dock, 상단 막대, Spotlight 스타일 실행기
+Module.translucenttb.Title=투명한 작업 표시줄
+Module.translucenttb.Detail=TranslucentTB와 흐린 아크릴 프리셋
+Module.mica.Title=흐린 제목 표시줄
+Module.mica.Detail=Mica For Everyone: 데스크톱 앱에 아크릴 배경 적용
+Module.powertoys.Title=PowerToys(선택)
+Module.powertoys.Detail=FancyZones, Run(Spotlight 스타일), 키보드 재매핑
+Module.windhawk.Title=Windhawk(선택)
+Module.windhawk.Detail=작업 표시줄과 시작 메뉴를 위한 커뮤니티 모드
+
+# ------------------------------------------------------------------ CLI text
+Cli.VersionLine={0} {1}
+Cli.Project=프로젝트 : {0}
+Cli.License=라이선스 : GPL-3.0-or-later
+Cli.NeedAdmin=관리자 권한이 필요합니다. 권한을 요청하는 중…
+Cli.ElevationCancelled=권한 상승이 취소되었습니다: {0}
+Cli.ElevationRefused=권한을 올리지 못했습니다. Launch.cmd를 마우스 오른쪽 단추로 눌러 "관리자 권한으로 실행"을 선택하세요.
+Cli.PressEnter=Enter 키를 눌러 닫기
+
+# ------------------------------------------------------------------- errors
+Error.UnknownModule=알 수 없는 모듈 "{0}"입니다. 사용 가능한 모듈: {1}

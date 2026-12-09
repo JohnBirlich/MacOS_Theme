@@ -1,0 +1,113 @@
+# macOSify - German strings
+# Format: Key=Text.  {0}, {1} ... are filled in by the T function.
+# Lines starting with # are comments. Keep this file UTF-8 (no BOM).
+
+# ---------------------------------------------------------------- UI: header
+Ui.Subtitle=Ein macOS-Look für Windows 10 und 11 - vollständig rückgängig zu machen.
+
+# ------------------------------------------------------------ UI: module list
+Ui.ChooseModules=WAS INSTALLIERT WERDEN SOLL
+Ui.AddShortcut=Verknüpfung auf dem Desktop anlegen, um später zurückzusetzen
+
+# ------------------------------------------------------------------- UI: buttons
+Ui.Apply=Design anwenden
+Ui.Restore=Windows zurücksetzen
+Ui.Working=Arbeite - das kann einige Minuten dauern.
+Ui.Restoring=Stelle wieder her...
+Ui.Done=Fertig. Willkommen in macOS.
+Ui.NeedAttention={0} Punkt(e) brauchen Aufmerksamkeit - siehe Protokoll.
+Ui.WentWrong=Etwas ist schiefgelaufen - siehe Protokoll.
+Ui.SelectOne=Wählen Sie mindestens einen Punkt aus.
+Ui.ConfirmRestore=Die Komponenten deinstallieren und die ursprünglichen Einstellungen wiederherstellen?
+Ui.Restored=Wiederhergestellt. Zum Abschluss abmelden.
+Ui.RestoreFailed=Wiederherstellen fehlgeschlagen - siehe Protokoll.
+Ui.Ready={0} v{1} ist bereit. Nichts ändert sich, bis Sie "Design anwenden" drücken.
+
+# --------------------------------------------------------------- console / log
+Log.WallpaperNone=Kein eigenes Hintergrundbild gesetzt - nichts zu sichern.
+Log.WallpaperMissing=Die Datei des aktuellen Hintergrundbilds fehlt ({0}); nur der Pfad wird gemerkt.
+Log.WallpaperBacked=Hintergrundbild gesichert ({0}).
+Log.WallpaperBackupFailed=Hintergrundbild konnte nicht gesichert werden: {0}
+Log.WallpaperGone=Das ursprüngliche Hintergrundbild ist nicht mehr verfügbar; das aktuelle bleibt.
+Log.WallpaperRestored=Ursprüngliches Hintergrundbild wiederhergestellt.
+Log.WallpaperRestoreFailed=Hintergrundbild konnte nicht wiederhergestellt werden: {0}
+Log.StateUnreadable=Die Sicherungsdatei ist unlesbar und wird ignoriert: {0}
+Log.StateSaved=Sicherung geschrieben nach {0}
+Log.WallpaperSet=Hintergrundbild auf den Sonoma-Verlauf gesetzt.
+Log.WallpaperAssetMissing=Hintergrundbild-Datei fehlt unter {0} - Ihr aktuelles Bild bleibt erhalten.
+Log.DarkMode=Dunkles Design und Transparenz aktiviert.
+Log.Accent=Akzentfarbe auf macOS-Blau #0A84FF gesetzt (ABGR {0}).
+Log.Taskbar=Taskleiste zentriert; Widgets, Chat und Aufgabenansicht ausgeblendet.
+Log.PackagesDisabled=Paketinstallationen sind für diesen Lauf deaktiviert.
+Log.SeelenInstalled=Seelen UI installiert.
+Log.SeelenHint=Seelen: Dock und obere Leiste in den Einstellungen aktivieren (Assistent beim ersten Start).
+Log.TranslucentInstalled=TranslucentTB installiert.
+Log.TranslucentKept=TranslucentTB hat bereits Einstellungen; sie bleiben unverändert.
+Log.TranslucentPreset=Acryl-Voreinstellung für TranslucentTB geschrieben.
+Log.MicaInstalled=Mica For Everyone installiert.
+Log.MicaHint=Mica: im Fenster als Standard-Hintergrund "Acrylic" wählen.
+Log.PowerToysInstalled=PowerToys installiert.
+Log.WindhawkInstalled=Windhawk installiert.
+Log.Started={0} v{1}
+Log.Selected=Ausgewählt: {0}
+Log.EarlierBackup=Es gibt bereits eine ältere Sicherung; sie wird ersetzt. Wenn Sie die letzte Anwendung rückgängig machen wollten, drücken Sie zuerst "Windows zurücksetzen".
+Log.CreatingRestorePoint=Systemwiederherstellungspunkt wird erstellt...
+Log.RestorePointCreated=Wiederherstellungspunkt erstellt.
+Log.NoRestorePoint=Kein Wiederherstellungspunkt ({0}). Es geht weiter - eine Sicherung in Dateien wird trotzdem angelegt.
+Log.BackingUp=Hintergrundbild und aktuelle Einstellungen werden gesichert...
+Log.WebView2Missing=WebView2-Laufzeit nicht gefunden; Seelen UI benötigt sie (winget install Microsoft.EdgeWebView2Runtime).
+Log.ModuleFailed="{0}" fehlgeschlagen: {1}
+Log.ShortcutCreated=Desktop-Verknüpfung erstellt: {0}
+Log.ShortcutSkipped=Verknüpfung übersprungen: {0} fehlt.
+Log.ShortcutSkippedReason=Verknüpfung übersprungen: {0}
+Log.RestartingExplorer=Explorer wird neu gestartet, damit die Änderungen sichtbar werden...
+Log.ExplorerRestarted=Explorer neu gestartet.
+Log.ExplorerFailed=Explorer konnte nicht automatisch neu gestartet werden: {0}
+Log.FinishedAttention=Fertig; {0} Punkt(e) brauchen Aufmerksamkeit.
+Log.AllDone=Fertig. Willkommen in macOS.
+Log.Restoring=Windows wird zurückgesetzt...
+Log.NoBackup=Keine Sicherung gefunden - dieser Rechner wurde nicht mit macOSify angepasst, es gibt nichts rückgängig zu machen.
+Log.Uninstalling={0} wird deinstalliert
+Log.UninstallSoftFailed=winget konnte {0} nicht entfernen - bitte unter Einstellungen > Apps deinstallieren.
+Log.UninstallFailed=Deinstallation von {0} fehlgeschlagen: {1}
+Log.CleanupFailed=Aufräumen für "{0}" fehlgeschlagen: {1}
+Log.ShortcutRemoved=Desktop-Verknüpfung entfernt.
+Log.ShortcutRemoveFailed=Die Verknüpfung konnte nicht entfernt werden: {0}
+Log.ValueRestoreFailed={0}\{1} konnte nicht wiederhergestellt werden: {2}
+Log.RegistryRestored=Registrierung wiederhergestellt: {0} Wert(e) zurückgeschrieben, {1} entfernt.
+Log.RestoreComplete=Wiederherstellung abgeschlossen. Abmelden oder Explorer neu starten, damit die Taskleiste zurückkehrt.
+Log.RevertKeptTranslucent=Die TranslucentTB-Einstellungen wurden nicht von macOSify erstellt; sie bleiben unverändert.
+
+# -------------------------------------------------------------- update check
+Update.None=Noch keine veröffentlichte Version gefunden.
+Update.Available=Version {0} ist verfügbar.
+Update.Current=Sie haben die neueste Version ({0}).
+Update.Unreachable=Update-Prüfung nicht verfügbar: {0}
+
+# --------------------------------------------------------------- modules: text
+Module.core.Title=macOS-Sonoma-Look
+Module.core.Detail=Hintergrundbild, dunkles Design, macOS-Blau als Akzent, Transparenz
+Module.taskbar.Title=Taskleiste und Shell
+Module.taskbar.Detail=Symbole zentriert, keine Widgets / Chat / Aufgabenansicht, Suche als Symbol
+Module.seelen.Title=Dock und Menüleiste
+Module.seelen.Detail=Seelen UI: schwebendes Dock, obere Leiste, Spotlight-artiger Launcher
+Module.translucenttb.Title=Transparente Taskleiste
+Module.translucenttb.Detail=TranslucentTB mit Acryl-Voreinstellung
+Module.mica.Title=Milchige Titelleisten
+Module.mica.Detail=Mica For Everyone: Acryl-Hintergrund in Desktop-Apps
+Module.powertoys.Title=PowerToys (optional)
+Module.powertoys.Detail=FancyZones, Run (wie Spotlight), Tastaturbelegung
+Module.windhawk.Title=Windhawk (optional)
+Module.windhawk.Detail=Community-Mods für Taskleiste und Startmenü
+
+# ------------------------------------------------------------------ CLI text
+Cli.VersionLine={0} {1}
+Cli.Project=Projekt : {0}
+Cli.License=Lizenz : GPL-3.0-or-later
+Cli.NeedAdmin=Administratorrechte werden benötigt - Berechtigung wird angefragt...
+Cli.ElevationCancelled=Erhöhung abgebrochen: {0}
+Cli.ElevationRefused=Erhöhung nicht möglich. Rechtsklick auf Launch.cmd und "Als Administrator ausführen" wählen.
+Cli.PressEnter=Enter drücken zum Schließen
+
+# ------------------------------------------------------------------- errors
+Error.UnknownModule=Unbekanntes Modul "{0}". Verfügbare Module: {1}
