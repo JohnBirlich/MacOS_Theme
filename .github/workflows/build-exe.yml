@@ -91,15 +91,36 @@ jobs:
       - name: Prove the packaged script runs and reports its version
         shell: pwsh
         run: |
-          # From the console twin: a compiler that silently produces a stub is
-          # worse than none, and this is the cheapest proof the script inside
-          # actually starts.
-          $out = & .\dist\macOSify-console.exe -Version
-          $code = $LASTEXITCODE
-          Write-Host $out
-          if ($code -ne 0) { throw "-Version exited $code" }
-          $version = (Select-String -Path MacOSify.ps1 -Pattern "^\`$script:AppVersion *= *'([^']*)'").Matches[0].Groups[1].Value
-          if (-not ($out -match [regex]::Escape($version))) { throw "the packaged script did not report version $version" }
+          # A compiler that silently produces a stub is worse than none. The log
+          # of a failed run is not always reachable, so the diagnosis is put in
+          # an annotation as well as in the console.
+          $expected = (Select-String -Path MacOSify.ps1 -Pattern "^\`$script:AppVersion *= *'([^']*)'").Matches[0].Groups[1].Value
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = (Resolve-Path .\dist\macOSify-console.exe).Path
+          $psi.ArgumentList.Add('-Version')
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $p = [System.Diagnostics.Process]::Start($psi)
+          $stdout = $p.StandardOutput.ReadToEnd()
+          $stderr = $p.StandardError.ReadToEnd()
+          $p.WaitForExit()
+          Write-Host "exit code: $($p.ExitCode)"
+          Write-Host "--- stdout ---"
+          Write-Host $stdout
+          Write-Host "--- stderr ---"
+          Write-Host $stderr
+
+          $problems = @()
+          if ($p.ExitCode -ne 0) { $problems += "-Version exited $($p.ExitCode)" }
+          if (-not ($stdout -match [regex]::Escape($expected))) { $problems += "the output does not mention version $expected" }
+          if ($problems.Count -gt 0) {
+            $detail = ($problems -join '; ') + ' | stdout=' + ($stdout -replace '\s+', ' ') + ' | stderr=' + ($stderr -replace '\s+', ' ')
+            if ($detail.Length -gt 900) { $detail = $detail.Substring(0, 900) }
+            Write-Host "::error title=packaged script check::$detail"
+            throw ($problems -join '; ')
+          }
+          Write-Host "the packaged script reports $expected"
 
       - name: Prove the window really opens
         shell: pwsh
@@ -113,8 +134,14 @@ jobs:
           $psi.UseShellExecute = $false
           $p = [System.Diagnostics.Process]::Start($psi)
           Start-Sleep -Seconds 8
-          if ($p.HasExited) { throw "the window process exited on its own (code $($p.ExitCode))" }
-          if ($p.MainWindowHandle -eq [IntPtr]::Zero) { throw 'the process runs but shows no window' }
+          if ($p.HasExited) {
+            Write-Host "::error title=window check::the process exited on its own (code $($p.ExitCode))"
+            throw "the window process exited on its own (code $($p.ExitCode))"
+          }
+          if ($p.MainWindowHandle -eq [IntPtr]::Zero) {
+            Write-Host "::error title=window check::the process runs but shows no window (title: $($p.MainWindowTitle))"
+            throw 'the process runs but shows no window'
+          }
           Write-Host "window title: $($p.MainWindowTitle)"
           $p.CloseMainWindow() | Out-Null
           Start-Sleep -Seconds 2
