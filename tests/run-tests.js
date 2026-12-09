@@ -1100,7 +1100,12 @@ check('every bash block in PUSH.md runs on its own and sets what it uses', () =>
     .map((b) => b.replace(/^```bash\n/, '').replace(/```$/, ''));
   assert(blocks.length >= 6, `expected the publishing blocks, found ${blocks.length}`);
 
-  const haveBash = spawnSync('bash', ['--version'], { encoding: 'utf8' }).status === 0;
+  // Windows is excluded even though Git for Windows puts a bash in PATH: the
+  // stub directory is prepended with a ':' separator, which Windows does not
+  // use, so the stubs would be ignored and the blocks would run the real git
+  // and gh against the checkout. Never again.
+  const haveBash = process.platform !== 'win32'
+    && spawnSync('bash', ['--version'], { encoding: 'utf8' }).status === 0;
   if (!haveBash) {
     note('no bash on this machine - checking the blocks statically instead');
     for (const body of blocks) {
