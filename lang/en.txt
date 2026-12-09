@@ -1,0 +1,113 @@
+# macOSify - English strings
+# Format: Key=Text.  {0}, {1} ... are filled in by the T function.
+# Lines starting with # are comments. Keep this file UTF-8 (no BOM).
+
+# ---------------------------------------------------------------- UI: header
+Ui.Subtitle=A macOS look for Windows 10 and 11 - reversible.
+
+# ------------------------------------------------------------ UI: module list
+Ui.ChooseModules=CHOOSE WHAT TO INSTALL
+Ui.AddShortcut=Add a desktop shortcut for later restores
+
+# ------------------------------------------------------------------- UI: buttons
+Ui.Apply=Apply theme
+Ui.Restore=Restore Windows
+Ui.Working=Working - this can take a few minutes.
+Ui.Restoring=Restoring...
+Ui.Done=Done. Welcome to macOS.
+Ui.NeedAttention={0} item(s) need attention - see the log.
+Ui.WentWrong=Something went wrong - see the log.
+Ui.SelectOne=Select at least one item.
+Ui.ConfirmRestore=Uninstall the components and put your original settings back?
+Ui.Restored=Restored. Sign out to finish.
+Ui.RestoreFailed=Restore failed - see the log.
+Ui.Ready={0} v{1} is ready. Nothing changes until you press Apply theme.
+
+# --------------------------------------------------------------- console / log
+Log.WallpaperNone=No custom wallpaper is set; nothing to back up.
+Log.WallpaperMissing=Current wallpaper file is missing ({0}); only its path will be remembered.
+Log.WallpaperBacked=Wallpaper backed up ({0}).
+Log.WallpaperBackupFailed=Could not back up the wallpaper: {0}
+Log.WallpaperGone=The original wallpaper is not available any more; leaving the current one.
+Log.WallpaperRestored=Original wallpaper restored.
+Log.WallpaperRestoreFailed=Could not restore the wallpaper: {0}
+Log.StateUnreadable=The backup file is unreadable and will be ignored: {0}
+Log.StateSaved=Backup written to {0}
+Log.WallpaperSet=Wallpaper set to the Sonoma gradient.
+Log.WallpaperAssetMissing=Wallpaper asset missing at {0} - keeping your current wallpaper.
+Log.DarkMode=Dark mode and transparency on.
+Log.Accent=Accent colour set to macOS blue #0A84FF (ABGR {0}).
+Log.Taskbar=Taskbar centred; Widgets, Chat and Task View hidden.
+Log.PackagesDisabled=Package installs are disabled for this run.
+Log.SeelenInstalled=Seelen UI installed.
+Log.SeelenHint=Seelen: turn on the Dock and Toolbar in its settings (first-run wizard).
+Log.TranslucentInstalled=TranslucentTB installed.
+Log.TranslucentKept=TranslucentTB already has settings; leaving them alone.
+Log.TranslucentPreset=TranslucentTB acrylic preset written.
+Log.MicaInstalled=Mica For Everyone installed.
+Log.MicaHint=Mica: set the default backdrop to Acrylic in its window.
+Log.PowerToysInstalled=PowerToys installed.
+Log.WindhawkInstalled=Windhawk installed.
+Log.Started={0} v{1}
+Log.Selected=Selected: {0}
+Log.EarlierBackup=An earlier backup exists and will be replaced. Run "Restore Windows" first if you wanted to undo it.
+Log.CreatingRestorePoint=Creating a System Restore point...
+Log.RestorePointCreated=Restore point created.
+Log.NoRestorePoint=No restore point ({0}). Continuing - a file backup is still made.
+Log.BackingUp=Backing up your wallpaper and current settings...
+Log.WebView2Missing=WebView2 runtime not found; Seelen UI needs it (winget install Microsoft.EdgeWebView2Runtime).
+Log.ModuleFailed={0} failed: {1}
+Log.ShortcutCreated=Desktop shortcut created: {0}
+Log.ShortcutSkipped=Desktop shortcut skipped: {0} is missing.
+Log.ShortcutSkippedReason=Desktop shortcut skipped: {0}
+Log.RestartingExplorer=Restarting Explorer so the changes show up...
+Log.ExplorerRestarted=Explorer restarted.
+Log.ExplorerFailed=Explorer could not be restarted automatically: {0}
+Log.FinishedAttention=Finished; {0} item(s) need attention.
+Log.AllDone=Done. Welcome to macOS.
+Log.Restoring=Restoring Windows...
+Log.NoBackup=No backup found - this machine was not themed by macOSify, so there is nothing to undo.
+Log.Uninstalling=Uninstalling {0}
+Log.UninstallSoftFailed=winget could not remove {0} - remove it from Settings > Apps.
+Log.UninstallFailed=Uninstall failed for {0}: {1}
+Log.CleanupFailed=Cleanup for {0} failed: {1}
+Log.ShortcutRemoved=Desktop shortcut removed.
+Log.ShortcutRemoveFailed=The shortcut could not be removed: {0}
+Log.ValueRestoreFailed=Could not restore {0}\{1}: {2}
+Log.RegistryRestored=Registry restored: {0} value(s) put back, {1} removed.
+Log.RestoreComplete=Restore complete. Sign out or restart Explorer for the taskbar to fall back.
+Log.RevertKeptTranslucent=TranslucentTB settings were not created by macOSify; leaving them alone.
+
+# -------------------------------------------------------------- update check
+Update.None=No published release found yet.
+Update.Available=Version {0} is available.
+Update.Current=You are on the latest version ({0}).
+Update.Unreachable=Update check unavailable: {0}
+
+# --------------------------------------------------------------- modules: text
+Module.core.Title=macOS Sonoma look
+Module.core.Detail=Wallpaper, dark mode, macOS blue accent, transparency
+Module.taskbar.Title=Taskbar and shell
+Module.taskbar.Detail=Centred icons, no Widgets / Chat / Task View, icon search
+Module.seelen.Title=Dock and menu bar
+Module.seelen.Detail=Seelen UI: floating dock, top bar, Spotlight-style launcher
+Module.translucenttb.Title=Transparent taskbar
+Module.translucenttb.Detail=TranslucentTB with a frosted acrylic preset
+Module.mica.Title=Frosted title bars
+Module.mica.Detail=Mica For Everyone: acrylic backdrop on desktop apps
+Module.powertoys.Title=PowerToys (optional)
+Module.powertoys.Detail=FancyZones, Run (Spotlight-like), keyboard remaps
+Module.windhawk.Title=Windhawk (optional)
+Module.windhawk.Detail=Community mods for the taskbar and start menu
+
+# ------------------------------------------------------------------ CLI text
+Cli.VersionLine={0} {1}
+Cli.Project=Project : {0}
+Cli.License=License : GPL-3.0-or-later
+Cli.NeedAdmin=Administrator rights are needed - asking for permission...
+Cli.ElevationCancelled=Elevation was cancelled: {0}
+Cli.ElevationRefused=Could not elevate. Right-click Launch.cmd and choose "Run as administrator".
+Cli.PressEnter=Press Enter to close
+
+# ------------------------------------------------------------------- errors
+Error.UnknownModule=Unknown module '{0}'. Valid modules: {1}

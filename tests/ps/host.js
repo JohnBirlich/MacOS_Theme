@@ -171,7 +171,13 @@ function buildHost(options = {}) {
     'test-path': {
       positional: ['Path'],
       params: { LiteralPath: 'string', Path: 'string' },
-      run: (b) => fsys.exists(b.named.literalpath !== undefined ? b.named.literalpath : b.named.path)
+      run: (b) => {
+        const target = toStr(b.named.literalpath !== undefined ? b.named.literalpath : b.named.path);
+        // directories count as present when any file lives below them
+        if (fsys.exists(target)) return true;
+        const prefix = fsys.norm(target).replace(/\/+$/, '') + '/';
+        return fsys.list().some((f) => f.startsWith(prefix));
+      }
     },
 
     'get-content': {

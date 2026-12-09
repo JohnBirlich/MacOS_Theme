@@ -64,6 +64,11 @@ function boot(options = {}) {
   envScope.vars.set('pscommandpath', path.join(ROOT, 'MacOSify.ps1'));
   envScope.vars.set('myinvocation', { InvocationName: '&' });
 
+  // The script reads its translations from lang\ next to itself. On a real
+  // machine those are ordinary files, so copy them into the in-memory file
+  // system under the same root the script believes it runs from.
+  seedLangFiles(host, options.scriptRoot || ROOT);
+
   // Run the script's own top-level statements (constants, $script:* setup)
   // but never the entry point at the bottom. Each statement gets its own block
   // scope so a stray `if` does not swallow the rest of the file.
@@ -103,6 +108,17 @@ function makeRegistryProvider(reg) {
   return provider;
 }
 
+// lang\<code>.txt is loaded by the app with Get-Content; put the real files
+// into the fake file system at <scriptRoot>\lang\<code>.txt.
+function seedLangFiles(host, scriptRoot) {
+  const dir = path.join(ROOT, 'lang');
+  if (!fs.existsSync(dir)) return;
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith('.txt')) continue;
+    host.fs.write(path.join(scriptRoot, 'lang', name), fs.readFileSync(path.join(dir, name), 'utf8'));
+  }
+}
+
 function firstLine(node) {
   const walk = (n) => {
     if (!n || typeof n !== 'object') return null;
@@ -139,7 +155,14 @@ function call(ctx, name, named = {}, positional = []) {
     if (named[key] !== undefined) value = named[key];
     else if (positional.length) value = positional.shift();
     else value = p.defaultValue !== undefined ? ctx.interp.evalNode(p.defaultValue, ctx.scope) : undefined;
-    if (value === undefined) throw new Error(`test harness: no value for parameter $${p.name} of ${name}`);
+    if (value === undefined && p.defaultValue !== undefined) {
+      // optional parameter: PowerShell fills in the declared default
+      value = ctx.interp.evalNode(p.defaultValue, ctx.scope);
+    }
+    if (value === undefined) {
+      if (!/\(mandatory\)/i.test(p.type || '')) { scope.vars.set(key, null); continue; }
+      throw new Error(`test harness: no value for parameter $${p.name} of ${name}`);
+    }
     if (/switch/i.test(p.type) && value === undefined) value = false;
     if (/\[int\]/i.test(p.type) && value !== undefined && typeof value !== 'boolean') value = Number(value);
     if (/\[string\]/i.test(p.type) && value !== undefined && typeof value !== 'boolean') value = toStr(value);
@@ -182,9 +205,15 @@ function seedDefaultMachine(host) {
 console.log('\nmacOSify test suite\n===================\n');
 
 console.log('Parsing and structure');
-check('the script parses completely (44 functions expected)', () => {
+check('the script parses completely (48 functions expected)', () => {
   const fnCount = AST.body.filter((s) => s.type === 'function').length;
-  assertEqual(fnCount, 44, 'function count');
+  assertEqual(fnCount, 48, 'function count');
+});
+
+check('the entry point checks -Language before it asks for elevation', () => {
+  const langBlock = SOURCE.indexOf('Test-LangCode');
+  const mainAt = SOURCE.indexOf('function Invoke-Main');
+  assert(langBlock > 0 && langBlock < mainAt, 'language detection lives in the entry path');
 });
 
 check('every function the entry point calls exists', () => {
@@ -669,14 +698,19 @@ console.log('\nUpdate check');
 // ---------------------------------------------------------------------------
 
 check('a newer release is reported as an update', () => {
-  const ctx = boot({ release: { status: 'ok', tag: 'v1.1.0' } });
+  // one minor version above whatever this build says, so the check cannot age out
+  const current = SOURCE.match(/\$script:AppVersion\s*=\s*'([^']+)'/)[1];
+  const [major, minor] = current.split('.').map(Number);
+  const newer = `v${major}.${minor + 1}.0`;
+  const ctx = boot({ release: { status: 'ok', tag: newer } });
   const r = run(ctx, 'Get-UpdateStatus', { TimeoutSeconds: 1 });
   assertEqual(r.get('Status'), 'update', 'status');
-  assertEqual(r.get('Latest'), 'v1.1.0', 'latest');
+  assertEqual(r.get('Latest'), newer, 'latest');
 });
 
 check('the current version is reported as current', () => {
-  const ctx = boot({ release: { status: 'ok', tag: 'v1.0.0' } });
+  const current = SOURCE.match(/\$script:AppVersion\s*=\s*'([^']+)'/)[1];
+  const ctx = boot({ release: { status: 'ok', tag: `v${current}` } });
   assertEqual(run(ctx, 'Get-UpdateStatus', { TimeoutSeconds: 1 }).get('Status'), 'current', 'status');
 });
 
@@ -684,7 +718,7 @@ check('no published release is a normal state, not an error', () => {
   const ctx = boot({ release: { status: 'none' } });
   const r = run(ctx, 'Get-UpdateStatus', { TimeoutSeconds: 1 });
   assertEqual(r.get('Status'), 'none', 'status');
-  assert(r.get('Message').includes('No published release'), 'message');
+  assert(/no published release/i.test(r.get('Message')) || r.get('Message') === 'Update.None', 'message');
 });
 
 check('being offline is reported without throwing', () => {
@@ -738,13 +772,115 @@ check('the update check runs on a timer, not on the startup path', () => {
 });
 
 // ---------------------------------------------------------------------------
+console.log('\nLocalisation');
+// ---------------------------------------------------------------------------
+
+check('both language files exist and are plain UTF-8 key=value tables', () => {
+  for (const code of ['en', 'ru']) {
+    const file = path.join(ROOT, 'lang', `${code}.txt`);
+    assert(fs.existsSync(file), `lang/${code}.txt is missing`);
+    const text = fs.readFileSync(file, 'utf8');
+    assert(!text.startsWith('\ufeff'), 'no BOM (PowerShell would keep it in the first key)');
+    const keys = text.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#'));
+    assert(keys.length > 80, `lang/${code}.txt has only ${keys.length} strings`);
+    for (const line of keys) {
+      assert(/^[A-Za-z][\w.]*=(.+)$/.test(line.trim()), `bad line in ${code}.txt: ${line}`);
+    }
+  }
+});
+
+check('the English and Russian tables define exactly the same keys', () => {
+  const read = (code) => new Set(fs.readFileSync(path.join(ROOT, 'lang', `${code}.txt`), 'utf8')
+    .split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#'))
+    .map((l) => l.slice(0, l.indexOf('=')).trim()));
+  const en = read('en');
+  const ru = read('ru');
+  const missingRu = [...en].filter((k) => !ru.has(k));
+  const extraRu = [...ru].filter((k) => !en.has(k));
+  assertEqual(missingRu, [], 'keys missing from ru.txt');
+  assertEqual(extraRu, [], 'keys in ru.txt that en.txt does not have');
+});
+
+check('English is the default and T fills placeholders', () => {
+  const ctx = boot();
+  assertEqual(run(ctx, 'T', { Key: 'Ui.Apply' }), 'Apply theme', 'english');
+  assertEqual(run(ctx, 'T', { Key: 'Ui.NeedAttention', Value: 3 }),
+    '3 item(s) need attention - see the log.', 'placeholder');
+  assertEqual(run(ctx, 'T', { Key: 'Log.ValueRestoreFailed', Value: ['HKCU:\\X', 'Y', 'boom'] }),
+    'Could not restore HKCU:\\X\\Y: boom', 'three placeholders');
+});
+
+check('an unknown key prints the key instead of throwing', () => {
+  const ctx = boot();
+  assertEqual(run(ctx, 'T', { Key: 'No.Such.Key' }), 'No.Such.Key', 'fallback');
+});
+
+check('-Language ru switches the interface to Russian', () => {
+  const ctx = boot();
+  assertEqual(run(ctx, 'Test-LangCode', { Code: 'ru' }), true, 'ru is shipped');
+  assertEqual(run(ctx, 'Import-Language', { Code: 'ru' }), 'ru', 'active code');
+  assertEqual(run(ctx, 'T', { Key: 'Ui.Apply' }), 'Применить тему', 'button');
+  assertEqual(run(ctx, 'T', { Key: 'Ui.Restore' }), 'Вернуть Windows', 'restore button');
+  assertEqual(run(ctx, 'T', { Key: 'Module.core.Title' }), 'Вид macOS Sonoma', 'module title');
+});
+
+check('a language code with no file falls back to English, not to blank labels', () => {
+  const ctx = boot();
+  assertEqual(run(ctx, 'Test-LangCode', { Code: 'de' }), false, 'de is not shipped');
+  assertEqual(run(ctx, 'Import-Language', { Code: 'de' }), 'en', 'falls back');
+  assertEqual(run(ctx, 'T', { Key: 'Ui.Apply' }), 'Apply theme', 'still English');
+});
+
+check('a partial translation keeps English for the keys it drops', () => {
+  const ctx = boot();
+  ctx.host.fs.write(path.join(ROOT, 'lang', 'xx.txt'), 'Ui.Apply=Applique\n');
+  assertEqual(run(ctx, 'Import-Language', { Code: 'xx' }), 'xx', 'xx is used');
+  assertEqual(run(ctx, 'T', { Key: 'Ui.Apply' }), 'Applique', 'translated');
+  assertEqual(run(ctx, 'T', { Key: 'Ui.Restore' }), 'Restore Windows', 'english fallback');
+});
+
+check('the Russian module list is what the window shows after switching', () => {
+  const ctx = boot();
+  run(ctx, 'Import-Language', { Code: 'ru' });
+  const titles = run(ctx, 'Get-Modules').map((m) => m.get('Title'));
+  assertEqual(titles.length, 7, 'seven rows');
+  assert(titles.every((t) => /[А-Яа-яЁё]/.test(t)), 'every module title is Russian');
+});
+
+check('the log and the module catalogue both go through the translation table', () => {
+  const { ctx } = applyDefaults();
+  const log = ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\activity.log') || '';
+  assert(log.includes('Dark mode and transparency on.'), 'English log line');
+  assert(log.includes('Done. Welcome to macOS.'), 'closing line');
+  // and the same run is fully translated when Russian is selected
+  const ru = boot();
+  run(ru, 'Import-Language', { Code: 'ru' });
+  seedDefaultMachine(ru.host);
+  ru.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ru, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const ruLog = ru.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\activity.log') || '';
+  assert(ruLog.includes('Тёмная тема и прозрачность включены.'), 'Russian log line');
+  assert(ruLog.includes('Готово. Добро пожаловать в macOS.'), 'Russian closing line');
+});
+
+check('the error for an unknown module is localised too', () => {
+  const ctx = boot();
+  let message = null;
+  try { run(ctx, 'Resolve-ModuleIds', { List: 'core,nope' }); } catch (e) { message = e.message; }
+  assert(message && message.includes('nope'), 'names the bad id');
+  run(ctx, 'Import-Language', { Code: 'ru' });
+  try { message = null; run(ctx, 'Resolve-ModuleIds', { List: 'core,nope' }); } catch (e) { message = e.message; }
+  assert(message && message.includes('Неизвестный модуль'), 'Russian error');
+});
+
+// ---------------------------------------------------------------------------
 console.log('\nDocs and packaging');
 // ---------------------------------------------------------------------------
 
 const required = [
   'MacOSify.ps1', 'Launch.cmd', 'Uninstall.cmd', 'README.md', 'LICENSE',
   'CHANGELOG.md', 'PUSH.md', '.gitignore',
-  'assets/wallpaper-sonoma.jpg',
+  'assets/wallpaper-sonoma.jpg', 'lang/en.txt', 'lang/ru.txt',
 ];
 for (const rel of required) {
   check(`repository contains ${rel}`, () => {

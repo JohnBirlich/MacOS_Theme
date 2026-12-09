@@ -1,11 +1,173 @@
-# macOSify - a macOS look for Windows, with a way back
+# macOSify — оболочка в стиле macOS для Windows (с полной отменой)
+
+[English version below](#english)
+
+macOSify придаёт Windows 10 и 11 вид рабочего стола macOS: обои Sonoma,
+тёмная тема, синий акцент macOS, панель задач по центру и прозрачная, плавающий
+док с лаунчером в стиле Spotlight. Это один скрипт PowerShell с небольшим окном
+на WinForms, который ставит только бесплатные открытые компоненты через `winget`,
+и **запоминает каждое изменение, чтобы вернуть Windows в исходное состояние**.
+
+* Ничего не происходит, пока вы не нажмёте **«Применить тему»**.
+* Перед первой записью в реестр текущие обои и прежние значения всех
+  затрагиваемых ключей сохраняются в `%LOCALAPPDATA%\macOSify\state.json`.
+* **«Вернуть Windows»** проигрывает этот файл в обратном порядке: пакеты
+  удаляются, значения реестра возвращаются с исходным типом, а те, которых
+  раньше не было, удаляются (а не обнуляются); обои возвращаются на место.
+
+## Язык интерфейса
+
+Приложение поддерживает **русский и английский**. Язык определяется по языку
+системы (если есть подходящий файл перевода), переключается ссылкой **EN | RU**
+в окне и задаётся вручную:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Language ru
+```
+
+Переводы лежат в `lang\en.txt` и `lang\ru.txt` в формате `Ключ=Текст`.
+Чтобы добавить язык, достаточно положить рядом `lang\de.txt` — остальной код
+менять не нужно, а недостающие строки автоматически берутся из английского.
+
+## Требования
+
+| | |
+|---|---|
+| Windows | Windows 10 21H2 или новее, Windows 11 |
+| PowerShell | 5.1 (встроенный), PowerShell 7 тоже работает |
+| Пакетный менеджер | [`winget`](https://learn.microsoft.com/windows/package-manager/) / App Installer |
+| Права | администратор (лаунчер сам запросит повышение) |
+| Диск | ~5 МБ на скрипт и обои плюс сами пакеты |
+
+Если `winget` нет, обои и настройки реестра всё равно применяются, а каждый
+пакетный модуль сообщает об одной понятной ошибке вместо падения всего запуска.
+
+## Установка
+
+1. Скачайте репозиторий (*Code → Download ZIP*) и распакуйте в постоянное
+   место, например `C:\Tools\MacOS_Theme`.
+2. Двойной щелчок по **`Launch.cmd`** — скрипт сам попросит права администратора.
+3. Отметьте нужные модули и нажмите **«Применить тему»**.
+4. Выйдите из системы или дайте приложению перезапустить Проводник — изменения
+   панели задач появятся после этого.
+
+`Launch.cmd`, `Uninstall.cmd`, `MacOSify.ps1`, папки `assets` и `lang` должны
+лежать вместе: пути ищутся относительно скрипта.
+
+### Модули
+
+| Id | Что делает | По умолчанию |
+|---|---|---|
+| `core` | Обои Sonoma (режим 10/0), тёмная тема, прозрачность, акцент `#0A84FF` | вкл |
+| `taskbar` | Панель задач по центру, без виджетов, чата и обзора задач, поиск иконкой | вкл |
+| `seelen` | [Seelen UI](https://github.com/eythaann/Seelen-UI): плавающий док, панель сверху, лаунчер | вкл |
+| `translucenttb` | [TranslucentTB](https://github.com/TranslucentTB/TranslucentTB) с пресетом акрила | вкл |
+| `mica` | [Mica for Everyone](https://github.com/MicaForEveryone/MicaForEveryone) для подложки окон | вкл |
+| `powertoys` | [Microsoft PowerToys](https://github.com/microsoft/PowerToys) (FancyZones, Run) | выкл |
+| `windhawk` | [Windhawk](https://windhawk.net/) для дальнейшей доработки оболочки | выкл |
+
+Пакеты ставятся командой `winget install --id <id> --exact --silent`, и при
+восстановлении удаляются только те, что поставил macOSify.
+
+## Командная строка
+
+```powershell
+# окно приложения
+powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1
+
+# применить всё без интерфейса, по-русски
+powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Apply -Language ru
+
+# только два модуля
+powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Apply -Only core,taskbar
+
+# отменить последнее применение
+powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Restore
+
+# версия (права администратора не нужны)
+powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Version
+```
+
+| Ключ | Действие |
+|---|---|
+| `-Apply` | Применить без окна |
+| `-Restore` | Отменить последнее применение и выйти |
+| `-Only core,taskbar` | Подмножество модулей для `-Apply` |
+| `-Language en\|ru` | Язык интерфейса (по умолчанию — язык системы) |
+| `-Version` | Версия, адрес проекта и лицензия. Не требует повышения прав |
+| `-KeepOpen` | Ждать Enter перед закрытием (используется в `.cmd`) |
+| `-NoElevate` | Не пытаться перезапуститься с правами администратора |
+| `-NoRestorePoint` | Не создавать точку восстановления |
+| `-NoExplorerRestart` | Не перезапускать Проводник в конце |
+
+Коды выхода: `0` — успех, `2` — часть модулей с ошибкой, `1` — скрипт не смог
+запуститься.
+
+## Восстановление Windows
+
+Запустите **`Uninstall.cmd`** (или `-Restore`). По порядку скрипт:
+
+1. удаляет пакеты, установленные macOSify;
+2. вызывает `Revert`-хук модуля, если он есть (записанный пресет TranslucentTB
+   удаляется, ваш собственный конфиг остаётся нетронутым);
+3. удаляет ярлык с рабочего стола, если он создавался;
+4. возвращает все отслеживаемые значения реестра — от новых к старым, с исходным
+   типом (`DWord`, `String`, `Binary`, `MultiString`) — и удаляет те, которых
+   раньше не было;
+5. удаляет созданные им ключи реестра;
+6. возвращает исходные обои с прежним режимом подгонки;
+7. удаляет `state.json`.
+
+Повторное восстановление безопасно: второй запуск не находит резервную копию и
+ничего не делает. Копия лежит в `%LOCALAPPDATA%\macOSify`
+(запасные пути — `%APPDATA%`, `%TEMP%`, `~\.macOSify`).
+
+## Безопасность
+
+* Перед первым изменением запрашивается точка восстановления системы (если не
+  указан `-NoRestorePoint` или она отключена — тогда только предупреждение).
+* Ошибка одного модуля не останавливает остальные; отчёт по каждому модулю.
+* Отказ от повышения прав завершает работу аккуратно, ничего не применяя
+  наполовину.
+* Пишет только в `HKCU`, `%LOCALAPPDATA%\macOSify` и папку конфигурации
+  TranslucentTB. Не правит системные файлы, не отключает Defender, Windows Update
+  и службы.
+* Отсутствие обоев, WebView2 или сети даёт лишь предупреждение.
+
+## Тесты
+
+В репозитории есть небольшой интерпретатор PowerShell (лексер, парсер, вычислитель)
+и поддельный хост — реестр, файловая система, `winget` и Проводник в памяти, — так
+что реальные функции `MacOSify.ps1` проверяются на любой машине:
+
+```bash
+node tests/run-tests.js
+```
+
+Зависимостей нет. Покрыты преобразование цветов, разбор путей реестра, сравнение
+версий, каталог модулей, полное применение, устойчивость к ошибкам пакетов и
+отсутствию `winget`, круговой тест «применить → восстановить» (точное состояние
+реестра, типы значений, обои, пресет, ярлык, `state.json`), проверка обновлений,
+локализация (включая полноту русской таблицы) и упаковка репозитория.
+
+## Лицензия
+
+GPL-3.0-or-later. См. [LICENSE](LICENSE).
+
+## История изменений
+
+См. [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+# English
 
 macOSify gives Windows 10 and 11 a macOS-style desktop: the Sonoma wallpaper,
 dark mode, the macOS blue accent, a centred and transparent taskbar, and a
 floating dock with a Spotlight-style launcher. It is a single PowerShell script
 with a small WinForms window, it installs only free and open components through
-`winget`, and **every change is recorded so you can put Windows back exactly
-the way it was**.
+`winget`, and **every change is recorded so you can put Windows back exactly the
+way it was**.
 
 * Nothing runs until you press **Apply theme**.
 * Before the first registry write, the current wallpaper and the previous value
@@ -14,6 +176,20 @@ the way it was**.
 * **Restore Windows** replays that file in reverse: packages are uninstalled,
   registry values are written back with their original type, values that did
   not exist are deleted (not zeroed), and the original wallpaper returns.
+
+## Interface language
+
+macOSify speaks **English and Russian**. The language follows the Windows
+display language when a matching translation exists, can be switched with the
+**EN | RU** link in the window, and can be forced:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Language ru
+```
+
+Strings live in `lang\en.txt` and `lang\ru.txt` as `Key=Text`. Adding a language
+is just adding `lang\de.txt` — no code changes, and any key missing from a
+translation falls back to English.
 
 ## Requirements
 
@@ -25,21 +201,20 @@ the way it was**.
 | Rights | Administrator (the launcher asks for elevation itself) |
 | Disk | ~5 MB for the script and wallpaper, plus whatever the packages need |
 
-Nothing else has to be installed first. If `winget` is missing, the wallpaper
-and the registry tweaks still apply and each package module reports a single,
-readable failure instead of aborting the run.
+If `winget` is missing, the wallpaper and the registry tweaks still apply and
+each package module reports a single, readable failure instead of aborting the
+run.
 
 ## Installation
 
-1. Download the repository (green **Code** button, *Download ZIP*) and unpack
-   it somewhere permanent, for example `C:\Tools\MacOS_Theme`.
-2. Right-click **`Launch.cmd`** and choose *Run as administrator*, or simply
-   double-click it - the script asks for elevation itself.
+1. Download the repository (green **Code** button, *Download ZIP*) and unpack it
+   somewhere permanent, for example `C:\Tools\MacOS_Theme`.
+2. Double-click **`Launch.cmd`** - the script asks for elevation itself.
 3. Pick the modules you want and press **Apply theme**.
 4. Sign out, or let the app restart Explorer, for the taskbar changes to show.
 
-Keep `Launch.cmd`, `Uninstall.cmd`, `MacOSify.ps1` and the `assets` folder
-together: the script finds the wallpaper relative to itself.
+Keep `Launch.cmd`, `Uninstall.cmd`, `MacOSify.ps1` and the `assets` and `lang`
+folders together: the script finds its files relative to itself.
 
 ### Modules
 
@@ -58,15 +233,12 @@ only packages this app installed are uninstalled on restore.
 
 ## Command line
 
-The GUI is the intended path, but every action is scriptable - handy for a
-fresh install, a lab image or a Windows Sandbox:
-
 ```powershell
 # the GUI
 powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1
 
-# apply everything, headless
-powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Apply
+# apply everything, headless, in Russian
+powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Apply -Language ru
 
 # apply only two modules
 powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Apply -Only core,taskbar
@@ -83,6 +255,7 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Version
 | `-Apply` | Apply without opening the GUI |
 | `-Restore` | Undo the last apply and exit |
 | `-Only core,taskbar` | Module subset for `-Apply` (defaults to the default set) |
+| `-Language en\|ru` | Interface language (defaults to the Windows display language) |
 | `-Version` | Print version, project URL and licence, then exit. Never elevates |
 | `-KeepOpen` | Wait for Enter before closing (used by the `.cmd` files) |
 | `-NoElevate` | Never try to re-launch elevated |
@@ -143,7 +316,8 @@ There are no npm dependencies. A run covers colour conversion, registry path
 parsing, version comparison, the module catalogue, a full apply, resilience
 against failing packages and missing `winget`, the apply/restore round trip
 (exact registry state, value types, wallpaper, preset, shortcut, `state.json`),
-the update check, and the repository's own packaging.
+the update check, localisation (including Russian table completeness) and the
+repository's own packaging.
 
 ## Licence
 

@@ -373,6 +373,13 @@ class Interpreter {
     if (target.type === 'index') {
       const base = this.evalNode(target.base, scope);
       const idx = this.evalNode(target.index, scope);
+      if (base instanceof PSObject) {
+        const key = toStr(idx);
+        const found = base.entries.find(([k]) => k.toLowerCase() === key.toLowerCase());
+        if (found) found[1] = value; else base.entries.push([key, value]);
+        return;
+      }
+      if (base === null || base === undefined) throw new PSThrow('Cannot index null');
       base[typeof idx === 'number' ? idx : toStr(idx)] = value;
       return;
     }
@@ -681,6 +688,8 @@ class Interpreter {
     if (base instanceof PSObject) {
       if (base.has(name)) return base.get(name);
       if (name === 'Count') return base.Count;
+      if (name === 'Keys') return makePSArray(base.keys());
+      if (name === 'Values') return makePSArray(base.entries.map(([, v]) => v));
       throw new PSThrow(`Member '${name}' not found on object`);
     }
     if (Array.isArray(base)) {
@@ -994,6 +1003,9 @@ class Interpreter {
       const key = p.name.toLowerCase();
       let value = bound[key];
       if (value === undefined) value = p.defaultValue;
+      // An optional parameter that was not passed is $null in PowerShell, not
+      // an undefined variable - otherwise `if ($null -ne $Value)` would throw.
+      if (value === undefined && !/switch/i.test(p.type)) value = null;
       if (/switch/i.test(p.type) && value === undefined) value = false;
       if (/\[(int|long)\]/i.test(p.type) && value !== undefined && value !== true) value = toNum(value);
       if (/\[string\]/i.test(p.type) && value !== undefined && value !== true) value = toStr(value);

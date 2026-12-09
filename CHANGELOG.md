@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-08
+
+### Added
+
+- Russian and English interface. Strings live in `lang\en.txt` and `lang\ru.txt`
+  (`Key=Text`, UTF-8), so the interface is data rather than code.
+- `-Language en|ru` switch; without it the Windows display language is used and
+  English is the fallback.
+- An **EN | RU** link in the window header that re-labels the live window -
+  buttons, module list, status line - without a restart.
+- Unknown or missing language files are ignored instead of failing, and a key
+  missing from a translation falls back to English, so a partial translation
+  never leaves a blank label.
+- `Launch.cmd` and `Uninstall.cmd` switch the console to UTF-8 (chcp 65001) so
+  Russian output is not mojibake.
+- Eleven new tests: table format, key parity between the two languages,
+  placeholder filling, fallback behaviour, a Russian apply run, and a localised
+  error message.
+
+### Changed
+
+- Every user-facing log line, module title, dialog and console message now goes
+  through the `T` helper; nothing is hard-coded English any more.
+- README is bilingual (Russian first, then English).
+
 ## [1.0.0] - 2026-12-08
 
 First public release.
@@ -40,6 +65,7 @@ First public release.
   window appears so a slow or offline network never delays startup.
 - A dependency-free test harness (`node tests/run-tests.js`) with a PowerShell
   lexer, parser and evaluator plus an in-memory registry, file system, `winget`
-  and Explorer, covering 78 checks including an exact apply/restore round trip.
+  and Explorer, covering 91 checks including an exact apply/restore round trip.
 
+[1.1.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.1.0
 [1.0.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.0.0

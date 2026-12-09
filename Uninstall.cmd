@@ -10,6 +10,8 @@ rem  even after a reboot.
 rem ---------------------------------------------------------------------------
 
 setlocal
+rem 65001 = UTF-8, so Russian output is not mojibake in cmd.exe
+chcp 65001 >nul
 cd /d "%~dp0"
 
 set "SCRIPT=%~dp0MacOSify.ps1"

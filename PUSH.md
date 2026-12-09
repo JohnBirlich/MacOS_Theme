@@ -18,6 +18,8 @@ Launch.cmd
 Uninstall.cmd
 README.md
 CHANGELOG.md
+lang/en.txt
+lang/ru.txt
 PUSH.md
 .gitignore
 LICENSE
@@ -38,14 +40,14 @@ and are already covered by `.gitignore` - they must never be committed.
 node tests/run-tests.js
 ```
 
-The last line should read `78 checks passed, 0 failed`. There are no npm
+The last line should read `91 checks passed, 0 failed`. There are no npm
 dependencies to install.
 
 ## 3. Commit
 
 ```bash
 git add -A
-git commit -m "macOSify 1.0.0 - macOS look for Windows with a full restore path"
+git commit -m "macOSify 1.1.0 - macOS look for Windows, English + Russian"
 ```
 
 ## 4. Push
@@ -70,15 +72,16 @@ the check reports "No published release found yet", which is expected and
 harmless.
 
 ```bash
-git tag -a v1.0.0 -m "macOSify 1.0.0"
-git push origin v1.0.0
-gh release create v1.0.0 \
-  --title "macOSify 1.0.0" \
+git tag -a v1.1.0 -m "macOSify 1.1.0"
+git push origin v1.1.0
+gh release create v1.1.0 \
+  --title "macOSify 1.1.0" \
   --notes-file CHANGELOG.md
 ```
 
-The tag must be `v1.0.0` (or `1.0.0`); the version comparison accepts both and
-compares numerically, so `1.10.0` is correctly newer than `1.9.0`.
+The tag must match the version in `MacOSify.ps1` (`1.1.0` in this tree), with or
+without the leading `v`. The comparison accepts both and works numerically, so
+`1.10.0` is correctly newer than `1.9.0`.
 
 ## 6. Repository settings worth setting once
 

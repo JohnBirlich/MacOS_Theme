@@ -1,0 +1,113 @@
+# macOSify - Russian strings
+# Формат: Key=Text.  {0}, {1} ... подставляет функция T.
+# Строки, начинающиеся с #, — комментарии. Файл в UTF-8 (без BOM).
+
+# ---------------------------------------------------------------- интерфейс
+Ui.Subtitle=Оболочка в стиле macOS для Windows 10 и 11 — с возможностью отмены.
+
+# ------------------------------------------------------------- список модулей
+Ui.ChooseModules=ЧТО УСТАНОВИТЬ
+Ui.AddShortcut=Создать ярлык на рабочем столе для быстрого восстановления
+
+# ------------------------------------------------------------------- кнопки
+Ui.Apply=Применить тему
+Ui.Restore=Вернуть Windows
+Ui.Working=Работаю — это может занять несколько минут.
+Ui.Restoring=Восстанавливаю...
+Ui.Done=Готово. Добро пожаловать в macOS.
+Ui.NeedAttention=Требуют внимания: {0}. Подробности в журнале.
+Ui.WentWrong=Что-то пошло не так — смотрите журнал.
+Ui.SelectOne=Выберите хотя бы один пункт.
+Ui.ConfirmRestore=Удалить установленные компоненты и вернуть исходные настройки?
+Ui.Restored=Восстановлено. Выйдите из системы, чтобы изменения вступили в силу.
+Ui.RestoreFailed=Не удалось восстановить — смотрите журнал.
+Ui.Ready={0} v{1} готова. Ничего не изменится, пока вы не нажмёте «Применить тему».
+
+# --------------------------------------------------------------- журнал
+Log.WallpaperNone=Свои обои не заданы — резервировать нечего.
+Log.WallpaperMissing=Файл текущих обоев не найден ({0}); сохраним только путь.
+Log.WallpaperBacked=Обои сохранены в резервную копию ({0}).
+Log.WallpaperBackupFailed=Не удалось сохранить обои: {0}
+Log.WallpaperGone=Исходные обои больше недоступны; оставляю текущие.
+Log.WallpaperRestored=Исходные обои восстановлены.
+Log.WallpaperRestoreFailed=Не удалось вернуть обои: {0}
+Log.StateUnreadable=Файл резервной копии повреждён и будет проигнорирован: {0}
+Log.StateSaved=Резервная копия записана в {0}
+Log.WallpaperSet=Обои заменены на градиент Sonoma.
+Log.WallpaperAssetMissing=Файл обоев не найден в {0} — текущие обои оставлены без изменений.
+Log.DarkMode=Тёмная тема и прозрачность включены.
+Log.Accent=Акцентный цвет установлен на синий macOS #0A84FF (ABGR {0}).
+Log.Taskbar=Панель задач по центру; виджеты, чат и обзор задач скрыты.
+Log.PackagesDisabled=Установка пакетов отключена для этого запуска.
+Log.SeelenInstalled=Seelen UI установлен.
+Log.SeelenHint=Seelen: включите Dock и панель сверху в его настройках (мастер первого запуска).
+Log.TranslucentInstalled=TranslucentTB установлен.
+Log.TranslucentKept=У TranslucentTB уже есть настройки; оставляю их как есть.
+Log.TranslucentPreset=Пресет акрила для TranslucentTB записан.
+Log.MicaInstalled=Mica For Everyone установлен.
+Log.MicaHint=Mica: выберите Acrylic в качестве подложки по умолчанию в его окне.
+Log.PowerToysInstalled=PowerToys установлен.
+Log.WindhawkInstalled=Windhawk установлен.
+Log.Started={0} v{1}
+Log.Selected=Выбрано: {0}
+Log.EarlierBackup=Уже есть более ранняя резервная копия, она будет заменена. Если вы хотели отменить прошлое применение, сначала нажмите «Вернуть Windows».
+Log.CreatingRestorePoint=Создаю точку восстановления системы...
+Log.RestorePointCreated=Точка восстановления создана.
+Log.NoRestorePoint=Точку восстановления создать не удалось ({0}). Продолжаю — резервная копия в файл всё равно будет сделана.
+Log.BackingUp=Сохраняю обои и текущие настройки...
+Log.WebView2Missing=Не найден WebView2 — он нужен Seelen UI (winget install Microsoft.EdgeWebView2Runtime).
+Log.ModuleFailed=Модуль «{0}» завершился с ошибкой: {1}
+Log.ShortcutCreated=Ярлык на рабочем столе создан: {0}
+Log.ShortcutSkipped=Ярлык не создан: файл {0} не найден.
+Log.ShortcutSkippedReason=Ярлык не создан: {0}
+Log.RestartingExplorer=Перезапускаю Проводник, чтобы изменения были видны...
+Log.ExplorerRestarted=Проводник перезапущен.
+Log.ExplorerFailed=Не удалось перезапустить Проводник автоматически: {0}
+Log.FinishedAttention=Готово, но требуют внимания: {0}.
+Log.AllDone=Готово. Добро пожаловать в macOS.
+Log.Restoring=Возвращаю Windows в исходное состояние...
+Log.NoBackup=Резервная копия не найдена — эта машина не была оформлена macOSify, отменять нечего.
+Log.Uninstalling=Удаляю {0}
+Log.UninstallSoftFailed=winget не смог удалить {0} — удалите вручную в «Параметры → Приложения».
+Log.UninstallFailed=Не удалось удалить {0}: {1}
+Log.CleanupFailed=Не удалось выполнить очистку для «{0}»: {1}
+Log.ShortcutRemoved=Ярлык с рабочего стола удалён.
+Log.ShortcutRemoveFailed=Не удалось удалить ярлык: {0}
+Log.ValueRestoreFailed=Не удалось восстановить {0}\{1}: {2}
+Log.RegistryRestored=Реестр восстановлен: возвращено значений — {0}, удалено — {1}.
+Log.RestoreComplete=Восстановление завершено. Выйдите из системы или перезапустите Проводник, чтобы панель задач вернулась.
+Log.RevertKeptTranslucent=Настройки TranslucentTB созданы не macOSify; оставляю их как есть.
+
+# ------------------------------------------------------ проверка обновлений
+Update.None=Опубликованных релизов пока нет.
+Update.Available=Доступна версия {0}.
+Update.Current=У вас последняя версия ({0}).
+Update.Unreachable=Проверка обновлений недоступна: {0}
+
+# ------------------------------------------------------------ тексты модулей
+Module.core.Title=Вид macOS Sonoma
+Module.core.Detail=Обои, тёмная тема, синий акцент macOS, прозрачность
+Module.taskbar.Title=Панель задач и оболочка
+Module.taskbar.Detail=Иконки по центру, без виджетов, чата и обзора задач, поиск иконкой
+Module.seelen.Title=Док и верхняя панель
+Module.seelen.Detail=Seelen UI: плавающий док, панель сверху, лаунчер в стиле Spotlight
+Module.translucenttb.Title=Прозрачная панель задач
+Module.translucenttb.Detail=TranslucentTB с пресетом матового акрила
+Module.mica.Title=Матовые заголовки окон
+Module.mica.Detail=Mica For Everyone: акриловая подложка в приложениях
+Module.powertoys.Title=PowerToys (по желанию)
+Module.powertoys.Detail=FancyZones, Run (как Spotlight), переназначение клавиш
+Module.windhawk.Title=Windhawk (по желанию)
+Module.windhawk.Detail=Моды сообщества для панели задач и меню «Пуск»
+
+# --------------------------------------------------------------- командная строка
+Cli.VersionLine={0} {1}
+Cli.Project=Проект : {0}
+Cli.License=Лицензия : GPL-3.0-or-later
+Cli.NeedAdmin=Нужны права администратора — запрашиваю разрешение...
+Cli.ElevationCancelled=Запрос прав отменён: {0}
+Cli.ElevationRefused=Не удалось получить права. Нажмите правой кнопкой на Launch.cmd и выберите «Запуск от имени администратора».
+Cli.PressEnter=Нажмите Enter, чтобы закрыть окно
+
+# ---------------------------------------------------------------- ошибки
+Error.UnknownModule=Неизвестный модуль «{0}». Доступные модули: {1}

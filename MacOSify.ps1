@@ -38,6 +38,11 @@
 .PARAMETER NoExplorerRestart
     Do not restart Explorer at the end.
 
+.PARAMETER Language
+    Interface language: en or ru. Uses the file lang\<code>.txt next to this
+    script. Defaults to the Windows display language, falling back to English.
+    A code with no matching file is ignored rather than failing the run.
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1
 
@@ -46,6 +51,9 @@
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Restore
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Language ru
 
 .NOTES
     Project : https://github.com/JohnBirlich/MacOS_Theme
@@ -60,7 +68,8 @@ param(
     [switch]$KeepOpen,
     [switch]$NoElevate,
     [switch]$NoRestorePoint,
-    [switch]$NoExplorerRestart
+    [switch]$NoExplorerRestart,
+    [string]$Language = ''
 )
 
 Set-StrictMode -Version 2.0
@@ -71,7 +80,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:AppName     = 'macOSify'
-$script:AppVersion  = '1.0.0'
+$script:AppVersion  = '1.1.0'
 $script:ProjectUrl  = 'https://github.com/JohnBirlich/MacOS_Theme'
 $script:IssuesUrl   = 'https://github.com/JohnBirlich/MacOS_Theme/issues/new/choose'
 $script:ReleasesApi = 'https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest'
@@ -87,6 +96,105 @@ $script:AppliedModules  = New-Object System.Collections.ArrayList
 $script:AppliedPackages = New-Object System.Collections.ArrayList
 $script:CreatedShortcut = $null
 $script:Options         = @{ SkipPackages = $false; TrackWrites = $true }
+
+# ---------------------------------------------------------------------------
+# Localisation (English + Russian)
+# ---------------------------------------------------------------------------
+# Strings live in lang\<code>.txt next to this script: one Key=Text per line.
+# {0}, {1} ... are filled in by T. Adding a language = adding a file; the first
+# two letter codes that exist are what -Language accepts.
+
+$script:LangDir     = Join-Path $script:ScriptRoot 'lang'
+$script:LangStrings = @{}
+$script:LangCode    = 'en'
+
+function Test-LangCode {
+    <# True when lang\<code>.txt exists. Used to validate -Language. #>
+    param([string]$Code)
+    if ([string]::IsNullOrWhiteSpace($Code)) { return $false }
+    $file = Join-Path $script:LangDir (('{0}.txt' -f $Code.Trim().ToLowerInvariant()))
+    return (Test-Path -LiteralPath $file)
+}
+
+function Get-SystemLanguage {
+    <# Map the Windows display language to one of our resource codes. #>
+    try {
+        $culture = [System.Globalization.CultureInfo]::CurrentUICulture
+        $two = [string]$culture.TwoLetterISOLanguageName
+        if ($two -and (Test-LangCode $two)) { return $two.ToLowerInvariant() }
+        $parent = $culture.Parent
+        if ($parent) {
+            $twoParent = [string]$parent.TwoLetterISOLanguageName
+            if ($twoParent -and (Test-LangCode $twoParent)) { return $twoParent.ToLowerInvariant() }
+        }
+    } catch { }
+    return 'en'
+}
+
+function Import-Language {
+    <#
+        Load lang\<code>.txt into $script:LangStrings. Unknown codes and missing
+        files fall back to the code the script ships with, and a key that is
+        absent from the chosen file keeps falling back to English - so a partial
+        translation never leaves the UI blank.
+    #>
+    param([string]$Code)
+
+    $en = @{}
+    $chosen = @{}
+    $wanted = 'en'
+    if (-not [string]::IsNullOrWhiteSpace($Code)) { $wanted = $Code.Trim().ToLowerInvariant() }
+
+    foreach ($pair in @(@{ Code = 'en'; Table = $en }, @{ Code = $wanted; Table = $chosen })) {
+        $file = Join-Path $script:LangDir (('{0}.txt' -f $pair.Code))
+        if (-not (Test-Path -LiteralPath $file)) { continue }
+        try {
+            foreach ($raw in @(Get-Content -LiteralPath $file -Encoding UTF8 -ErrorAction Stop)) {
+                $line = ([string]$raw).Trim()
+                if ($line -eq '' -or $line.StartsWith('#')) { continue }
+                $split = $line.IndexOf('=')
+                if ($split -lt 1) { continue }
+                $key = $line.Substring(0, $split).Trim()
+                $text = $line.Substring($split + 1).Trim()
+                if ($key -ne '') { $pair.Table[$key] = $text }
+            }
+        } catch { }
+    }
+
+    if ($wanted -eq 'en' -or $chosen.Count -eq 0) {
+        if ($chosen.Count -gt 0 -and $wanted -ne 'en') {
+            foreach ($k in $chosen.Keys) { $en[$k] = $chosen[$k] }
+        }
+        $script:LangStrings = $en
+        $script:LangCode = if ($en.Count -gt 0) { 'en' } else { 'en' }
+        return $script:LangCode
+    }
+
+    foreach ($k in $chosen.Keys) { $en[$k] = $chosen[$k] }
+    $script:LangStrings = $en
+    $script:LangCode = if ((Test-LangCode $wanted) -and $chosen.Count -gt 0) { $wanted } else { 'en' }
+    return $script:LangCode
+}
+
+function T {
+    <#
+        Localised text for Key, with -f style placeholders. A missing key prints
+        the key itself, which makes a typo obvious on screen without throwing.
+    #>
+    param([Parameter(Mandatory)][string]$Key, [object[]]$Value)
+
+    $text = $null
+    if ($script:LangStrings.ContainsKey($Key)) { $text = [string]$script:LangStrings[$Key] }
+    if ($null -eq $text) { return $Key }
+
+    $values = @()
+    if ($null -ne $Value) { $values = @($Value) }
+    if ($values.Count -eq 0) { return $text }
+    return ($text -f $values)
+}
+
+# Preload English so the strings below are usable before the entry point runs.
+$null = Import-Language -Code 'en'
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -697,11 +805,11 @@ function Backup-Wallpaper {
     $info = [ordered]@{ OriginalPath = $current; BackupPath = $null }
 
     if (-not $current) {
-        Write-Log 'No custom wallpaper is set; nothing to back up.' -Level Info
+        Write-Log (T 'Log.WallpaperNone') -Level Info
         return $info
     }
     if (-not (& $script:System.FileExists $current)) {
-        Write-Log "Current wallpaper file is missing ($current); only its path will be remembered." -Level Warn
+        Write-Log (T 'Log.WallpaperMissing' -Value $current) -Level Warn
         return $info
     }
 
@@ -715,9 +823,9 @@ function Backup-Wallpaper {
         $size = 0
         $copied = Get-Item -LiteralPath $dest -ErrorAction SilentlyContinue
         if ($null -ne $copied) { $size = [long]$copied.Length }
-        Write-Log ("Wallpaper backed up ({0})." -f (Format-Bytes -Bytes $size)) -Level Info
+        Write-Log (T 'Log.WallpaperBacked' -Value (Format-Bytes -Bytes $size)) -Level Info
     } catch {
-        Write-Log "Could not back up the wallpaper: $($_.Exception.Message)" -Level Warn
+        Write-Log (T 'Log.WallpaperBackupFailed' -Value $_.Exception.Message) -Level Warn
     }
     return $info
 }
@@ -736,7 +844,7 @@ function Restore-Wallpaper {
     }
 
     if (-not $source) {
-        Write-Log 'The original wallpaper is not available any more; leaving the current one.' -Level Warn
+        Write-Log (T 'Log.WallpaperGone') -Level Warn
         return $false
     }
 
@@ -747,10 +855,10 @@ function Restore-Wallpaper {
 
     try {
         & $script:System.SetWallpaper $source $styleValue $tileValue
-        Write-Log 'Original wallpaper restored.' -Level Ok
+        Write-Log (T 'Log.WallpaperRestored') -Level Ok
         return $true
     } catch {
-        Write-Log "Could not restore the wallpaper: $($_.Exception.Message)" -Level Warn
+        Write-Log (T 'Log.WallpaperRestoreFailed' -Value $_.Exception.Message) -Level Warn
         return $false
     }
 }
@@ -766,7 +874,7 @@ function Get-SavedState {
         if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
         return ($raw | ConvertFrom-Json)
     } catch {
-        Write-Log "The backup file is unreadable and will be ignored: $($_.Exception.Message)" -Level Warn
+        Write-Log (T 'Log.StateUnreadable' -Value $_.Exception.Message) -Level Warn
         return $null
     }
 }
@@ -780,7 +888,7 @@ function Save-State {
     [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
     if (Test-Path -LiteralPath $script:StateFile) { Remove-Item -LiteralPath $script:StateFile -Force }
     Move-Item -LiteralPath $tmp -Destination $script:StateFile -Force
-    Write-Log "Backup written to $script:StateFile" -Level Ok
+    Write-Log (T 'Log.StateSaved' -Value $script:StateFile) -Level Ok
 }
 
 function Clear-State {
@@ -802,8 +910,8 @@ function Get-Modules {
     return @(
         @{
             Id       = 'core'
-            Title    = 'macOS Sonoma look'
-            Detail   = 'Wallpaper, dark mode, macOS blue accent, transparency'
+            Title    = (T 'Module.core.Title')
+            Detail   = (T 'Module.core.Detail')
             Default  = $true
             Packages = @()
             # Keys and colours are literals here on purpose: this block runs much
@@ -813,32 +921,32 @@ function Get-Modules {
                 if (& $script:System.FileExists $script:WallpaperSource) {
                     & $script:System.CopyFile $script:WallpaperSource $wall
                     & $script:System.SetWallpaper $wall '10' '0'
-                    Write-Log 'Wallpaper set to the Sonoma gradient.' -Level Ok
+                    Write-Log (T 'Log.WallpaperSet') -Level Ok
                 } else {
                     # A missing asset must not take the rest of the module down.
-                    Write-Log "Wallpaper asset missing at $script:WallpaperSource - keeping your current wallpaper." -Level Warn
+                    Write-Log (T 'Log.WallpaperAssetMissing' -Value $script:WallpaperSource) -Level Warn
                 }
 
                 $personalize = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
                 Set-TrackedValue -Key $personalize -Name 'AppsUseLightTheme'    -Kind 'DWord' -Value 0
                 Set-TrackedValue -Key $personalize -Name 'SystemUsesLightTheme' -Kind 'DWord' -Value 0
                 Set-TrackedValue -Key $personalize -Name 'EnableTransparency'   -Kind 'DWord' -Value 1
-                Write-Log 'Dark mode and transparency on.' -Level Ok
+                Write-Log (T 'Log.DarkMode') -Level Ok
 
                 $macBlue = ConvertTo-AbgrColor -R 0x0A -G 0x84 -B 0xFF
                 $dwm = 'HKCU:\Software\Microsoft\Windows\DWM'
                 Set-TrackedValue -Key $dwm -Name 'AccentColor'         -Kind 'DWord' -Value $macBlue
                 Set-TrackedValue -Key $dwm -Name 'AccentColorInactive' -Kind 'DWord' -Value $macBlue
                 Set-TrackedValue -Key $dwm -Name 'ColorPrevalence'     -Kind 'DWord' -Value 1
-                Write-Log ("Accent colour set to macOS blue #0A84FF (ABGR {0})." -f $macBlue) -Level Ok
+                Write-Log (T 'Log.Accent' -Value $macBlue) -Level Ok
             }
             Revert   = $null
         }
 
         @{
             Id       = 'taskbar'
-            Title    = 'Taskbar and shell'
-            Detail   = 'Centred icons, no Widgets / Chat / Task View, icon search'
+            Title    = (T 'Module.taskbar.Title')
+            Detail   = (T 'Module.taskbar.Detail')
             Default  = $true
             Packages = @()
             Apply    = {
@@ -849,51 +957,51 @@ function Get-Modules {
                 Set-TrackedValue -Key $advanced  -Name 'TaskbarMn'            -Kind 'DWord' -Value 0
                 Set-TrackedValue -Key $advanced  -Name 'ShowTaskViewButton'   -Kind 'DWord' -Value 0
                 Set-TrackedValue -Key $searchKey -Name 'SearchboxTaskbarMode' -Kind 'DWord' -Value 1
-                Write-Log 'Taskbar centred; Widgets, Chat and Task View hidden.' -Level Ok
+                Write-Log (T 'Log.Taskbar') -Level Ok
             }
             Revert   = $null
         }
 
         @{
             Id           = 'seelen'
-            Title        = 'Dock and menu bar'
-            Detail       = 'Seelen UI: floating dock, top bar, Spotlight-style launcher'
+            Title        = (T 'Module.seelen.Title')
+            Detail       = (T 'Module.seelen.Detail')
             Default      = $true
             Packages     = @('Seelen.SeelenUI')
             NeedsWebView2 = $true
             Apply        = {
                 if ($script:Options.SkipPackages) {
-                    Write-Log 'Package installs are disabled for this run.' -Level Warn
+                    Write-Log (T 'Log.PackagesDisabled') -Level Warn
                 } else {
                     & $script:System.InstallPackage 'Seelen.SeelenUI'
                     [void]$script:AppliedPackages.Add('Seelen.SeelenUI')
-                    Write-Log 'Seelen UI installed.' -Level Ok
+                    Write-Log (T 'Log.SeelenInstalled') -Level Ok
                 }
-                Write-Log 'Seelen: turn on the Dock and Toolbar in its settings (first-run wizard).' -Level Warn
+                Write-Log (T 'Log.SeelenHint') -Level Warn
             }
             Revert       = $null
         }
 
         @{
             Id       = 'translucenttb'
-            Title    = 'Transparent taskbar'
-            Detail   = 'TranslucentTB with a frosted acrylic preset'
+            Title    = (T 'Module.translucenttb.Title')
+            Detail   = (T 'Module.translucenttb.Detail')
             Default  = $true
             Packages = @('TranslucentTB.TranslucentTB')
             Apply    = {
                 if ($script:Options.SkipPackages) {
-                    Write-Log 'Package installs are disabled for this run.' -Level Warn
+                    Write-Log (T 'Log.PackagesDisabled') -Level Warn
                 } else {
                     & $script:System.InstallPackage 'TranslucentTB.TranslucentTB'
                     [void]$script:AppliedPackages.Add('TranslucentTB.TranslucentTB')
-                    Write-Log 'TranslucentTB installed.' -Level Ok
+                    Write-Log (T 'Log.TranslucentInstalled') -Level Ok
                 }
 
                 $cfgDir = Join-Path (Get-AppDataRoot) 'TranslucentTB'
                 Ensure-Directory $cfgDir
                 $cfg = Join-Path $cfgDir 'settings.json'
                 if (Test-Path -LiteralPath $cfg) {
-                    Write-Log 'TranslucentTB already has settings; leaving them alone.' -Level Info
+                    Write-Log (T 'Log.TranslucentKept') -Level Info
                 } else {
                     $preset = [ordered]@{
                         desktop_appearance          = [ordered]@{ enabled = $true; accent = 'acrylic'; color = '#00000000' }
@@ -902,7 +1010,7 @@ function Get-Modules {
                         start_opened_appearance     = [ordered]@{ enabled = $true; accent = 'acrylic'; color = '#00000000' }
                     }
                     [System.IO.File]::WriteAllText($cfg, ($preset | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
-                    Write-Log 'TranslucentTB acrylic preset written.' -Level Ok
+                    Write-Log (T 'Log.TranslucentPreset') -Level Ok
                 }
             }
             Revert   = {
@@ -913,36 +1021,36 @@ function Get-Modules {
 
         @{
             Id       = 'mica'
-            Title    = 'Frosted title bars'
-            Detail   = 'Mica For Everyone: acrylic backdrop on desktop apps'
+            Title    = (T 'Module.mica.Title')
+            Detail   = (T 'Module.mica.Detail')
             Default  = $true
             Packages = @('MicaForEveryone.MicaForEveryone')
             Apply    = {
                 if ($script:Options.SkipPackages) {
-                    Write-Log 'Package installs are disabled for this run.' -Level Warn
+                    Write-Log (T 'Log.PackagesDisabled') -Level Warn
                 } else {
                     & $script:System.InstallPackage 'MicaForEveryone.MicaForEveryone'
                     [void]$script:AppliedPackages.Add('MicaForEveryone.MicaForEveryone')
-                    Write-Log 'Mica For Everyone installed.' -Level Ok
+                    Write-Log (T 'Log.MicaInstalled') -Level Ok
                 }
-                Write-Log 'Mica: set the default backdrop to Acrylic in its window.' -Level Warn
+                Write-Log (T 'Log.MicaHint') -Level Warn
             }
             Revert   = $null
         }
 
         @{
             Id       = 'powertoys'
-            Title    = 'PowerToys (optional)'
-            Detail   = 'FancyZones, Run (Spotlight-like), keyboard remaps'
+            Title    = (T 'Module.powertoys.Title')
+            Detail   = (T 'Module.powertoys.Detail')
             Default  = $false
             Packages = @('Microsoft.PowerToys')
             Apply    = {
                 if ($script:Options.SkipPackages) {
-                    Write-Log 'Package installs are disabled for this run.' -Level Warn
+                    Write-Log (T 'Log.PackagesDisabled') -Level Warn
                 } else {
                     & $script:System.InstallPackage 'Microsoft.PowerToys'
                     [void]$script:AppliedPackages.Add('Microsoft.PowerToys')
-                    Write-Log 'PowerToys installed.' -Level Ok
+                    Write-Log (T 'Log.PowerToysInstalled') -Level Ok
                 }
             }
             Revert   = $null
@@ -950,17 +1058,17 @@ function Get-Modules {
 
         @{
             Id       = 'windhawk'
-            Title    = 'Windhawk (optional)'
-            Detail   = 'Community mods for the taskbar and start menu'
+            Title    = (T 'Module.windhawk.Title')
+            Detail   = (T 'Module.windhawk.Detail')
             Default  = $false
             Packages = @('RamenSoftware.Windhawk')
             Apply    = {
                 if ($script:Options.SkipPackages) {
-                    Write-Log 'Package installs are disabled for this run.' -Level Warn
+                    Write-Log (T 'Log.PackagesDisabled') -Level Warn
                 } else {
                     & $script:System.InstallPackage 'RamenSoftware.Windhawk'
                     [void]$script:AppliedPackages.Add('RamenSoftware.Windhawk')
-                    Write-Log 'Windhawk installed.' -Level Ok
+                    Write-Log (T 'Log.WindhawkInstalled') -Level Ok
                 }
             }
             Revert   = $null
@@ -1000,7 +1108,7 @@ function Resolve-ModuleIds {
         $id = $raw.Trim().ToLowerInvariant()
         if ($id -eq '') { continue }
         if ($valid -notcontains $id) {
-            throw "Unknown module '$id'. Valid modules: $($valid -join ', ')"
+            throw (T 'Error.UnknownModule' -Value @($id, ($valid -join ', ')))
         }
         if ($picked -notcontains $id) { $picked += $id }
     }
@@ -1031,24 +1139,24 @@ function Invoke-Apply {
     $script:AppliedPackages = New-Object System.Collections.ArrayList
     $script:CreatedShortcut = $null
 
-    Write-Log ("{0} v{1}" -f $script:AppName, $script:AppVersion) -Level Step
-    Write-Log ("Selected: {0}" -f ($ModuleIds -join ', ')) -Level Info
+    Write-Log (T 'Log.Started' -Value @($script:AppName, $script:AppVersion)) -Level Step
+    Write-Log (T 'Log.Selected' -Value ($ModuleIds -join ', ')) -Level Info
 
     if ($null -ne (Get-SavedState)) {
-        Write-Log 'An earlier backup exists and will be replaced. Run "Restore Windows" first if you wanted to undo it.' -Level Warn
+        Write-Log (T 'Log.EarlierBackup') -Level Warn
     }
 
     if (-not $SkipRestorePoint) {
-        Write-Log 'Creating a System Restore point...' -Level Step
+        Write-Log (T 'Log.CreatingRestorePoint') -Level Step
         try {
             $null = & $script:System.CreateRestorePoint ("$script:AppName before applying the theme")
-            Write-Log 'Restore point created.' -Level Ok
+            Write-Log (T 'Log.RestorePointCreated') -Level Ok
         } catch {
-            Write-Log "No restore point ($($_.Exception.Message)). Continuing - a file backup is still made." -Level Warn
+            Write-Log (T 'Log.NoRestorePoint' -Value $_.Exception.Message) -Level Warn
         }
     }
 
-    Write-Log 'Backing up your wallpaper and current settings...' -Level Step
+    Write-Log (T 'Log.BackingUp') -Level Step
     $wallpaper = Backup-Wallpaper
 
     $results = @()
@@ -1063,7 +1171,7 @@ function Invoke-Apply {
         try {
             if ($module.ContainsKey('NeedsWebView2') -and $module.NeedsWebView2) {
                 if (-not (& $script:System.WebView2Installed)) {
-                    Write-Log 'WebView2 runtime not found; Seelen UI needs it (winget install Microsoft.EdgeWebView2Runtime).' -Level Warn
+                    Write-Log (T 'Log.WebView2Missing') -Level Warn
                 }
             }
             $null = & $module.Apply
@@ -1071,7 +1179,7 @@ function Invoke-Apply {
             $results += @{ Id = $id; Status = 'ok'; Message = '' }
         } catch {
             $message = $_.Exception.Message
-            Write-Log ("{0} failed: {1}" -f $module.Title, $message) -Level Error
+            Write-Log (T 'Log.ModuleFailed' -Value @($module.Title, $message)) -Level Error
             $results += @{ Id = $id; Status = 'failed'; Message = $message }
         }
     }
@@ -1084,12 +1192,12 @@ function Invoke-Apply {
             if (& $script:System.FileExists $target) {
                 $null = & $script:System.CreateShortcut $lnk $target '' '' "$script:AppName - macOS look for Windows"
                 $script:CreatedShortcut = $lnk
-                Write-Log "Desktop shortcut created: $lnk" -Level Ok
+                Write-Log (T 'Log.ShortcutCreated' -Value $lnk) -Level Ok
             } else {
-                Write-Log "Desktop shortcut skipped: $target is missing." -Level Warn
+                Write-Log (T 'Log.ShortcutSkipped' -Value $target) -Level Warn
             }
         } catch {
-            Write-Log "Desktop shortcut skipped: $($_.Exception.Message)" -Level Warn
+            Write-Log (T 'Log.ShortcutSkippedReason' -Value $_.Exception.Message) -Level Warn
         }
     }
 
@@ -1107,20 +1215,20 @@ function Invoke-Apply {
     Save-State -State $state
 
     if (-not $SkipExplorerRestart) {
-        Write-Log 'Restarting Explorer so the changes show up...' -Level Step
+        Write-Log (T 'Log.RestartingExplorer') -Level Step
         try {
             $null = & $script:System.RestartExplorer
-            Write-Log 'Explorer restarted.' -Level Ok
+            Write-Log (T 'Log.ExplorerRestarted') -Level Ok
         } catch {
-            Write-Log "Explorer could not be restarted automatically: $($_.Exception.Message)" -Level Warn
+            Write-Log (T 'Log.ExplorerFailed' -Value $_.Exception.Message) -Level Warn
         }
     }
 
     $failed = @($results | Where-Object { $_.Status -eq 'failed' })
     if ($failed.Count -gt 0) {
-        Write-Log ("Finished; {0} item(s) need attention." -f $failed.Count) -Level Warn
+        Write-Log (T 'Log.FinishedAttention' -Value $failed.Count) -Level Warn
     } else {
-        Write-Log 'Done. Welcome to macOS.' -Level Ok
+        Write-Log (T 'Log.AllDone') -Level Ok
     }
 
     return @{
@@ -1152,11 +1260,11 @@ function Invoke-Restore {
         Errors          = @()
     }
 
-    Write-Log 'Restoring Windows...' -Level Step
+    Write-Log (T 'Log.Restoring') -Level Step
 
     $state = Get-SavedState
     if ($null -eq $state) {
-        Write-Log 'No backup found - this machine was not themed by macOSify, so there is nothing to undo.' -Level Warn
+        Write-Log (T 'Log.NoBackup') -Level Warn
         return $result
     }
 
@@ -1165,15 +1273,15 @@ function Invoke-Restore {
     if ($null -ne $state.Packages) { $packages = @($state.Packages) }
     foreach ($pkg in $packages) {
         if ([string]::IsNullOrWhiteSpace([string]$pkg)) { continue }
-        Write-Log "Uninstalling $pkg" -Level Step
+        Write-Log (T 'Log.Uninstalling' -Value $pkg) -Level Step
         try {
             if (& $script:System.UninstallPackage $pkg) {
                 $result.RemovedPackages++
             } else {
-                Write-Log "winget could not remove $pkg - remove it from Settings > Apps." -Level Warn
+                Write-Log (T 'Log.UninstallSoftFailed' -Value $pkg) -Level Warn
             }
         } catch {
-            Write-Log "Uninstall failed for ${pkg}: $($_.Exception.Message)" -Level Warn
+            Write-Log (T 'Log.UninstallFailed' -Value @($pkg, $_.Exception.Message)) -Level Warn
             $result.Errors += $pkg
         }
     }
@@ -1184,7 +1292,7 @@ function Invoke-Restore {
     foreach ($id in $applied) {
         $module = Get-ModuleById -Id $id
         if ($null -ne $module -and $null -ne $module.Revert) {
-            try { $null = & $module.Revert } catch { Write-Log "Cleanup for ${id} failed: $($_.Exception.Message)" Warn }
+            try { $null = & $module.Revert } catch { Write-Log (T 'Log.CleanupFailed' -Value @($id, $_.Exception.Message)) -Level Warn }
         }
     }
 
@@ -1192,9 +1300,9 @@ function Invoke-Restore {
     if ($state.Shortcut) {
         try {
             $null = & $script:System.DeleteFile ([string]$state.Shortcut)
-            Write-Log 'Desktop shortcut removed.' -Level Ok
+            Write-Log (T 'Log.ShortcutRemoved') -Level Ok
         } catch {
-            Write-Log "The shortcut could not be removed: $($_.Exception.Message)" -Level Warn
+            Write-Log (T 'Log.ShortcutRemoveFailed' -Value $_.Exception.Message) -Level Warn
         }
     }
 
@@ -1215,12 +1323,12 @@ function Invoke-Restore {
                 $result.RemovedValues++
             }
         } catch {
-            Write-Log "Could not restore $($entry.Key)\$($entry.Name): $($_.Exception.Message)" -Level Warn
+            Write-Log (T 'Log.ValueRestoreFailed' -Value @($entry.Key, $entry.Name, $_.Exception.Message)) -Level Warn
             $result.Errors += $entry.Key
         }
     }
     if ($values.Count -gt 0) {
-        Write-Log ("Registry restored: {0} value(s) put back, {1} removed." -f $result.RestoredValues, $result.RemovedValues) -Level Ok
+        Write-Log (T 'Log.RegistryRestored' -Value @($result.RestoredValues, $result.RemovedValues)) -Level Ok
     }
 
     # 5. keys we created
@@ -1236,7 +1344,7 @@ function Invoke-Restore {
     }
 
     Clear-State
-    Write-Log 'Restore complete. Sign out or restart Explorer for the taskbar to fall back.' -Level Ok
+    Write-Log (T 'Log.RestoreComplete') -Level Ok
     return $result
 }
 
@@ -1254,18 +1362,18 @@ function Get-UpdateStatus {
         $release = Invoke-RestMethod -Uri $script:ReleasesApi -Headers $headers -TimeoutSec $TimeoutSeconds -UseBasicParsing
         $tag = [string]$release.tag_name
         if ([string]::IsNullOrWhiteSpace($tag)) {
-            return @{ Status = 'none'; Message = 'No published release found yet.' }
+            return @{ Status = 'none'; Message = (T 'Update.None') }
         }
         if ((Compare-AppVersion -Left $tag -Right $script:AppVersion) -gt 0) {
-            return @{ Status = 'update'; Latest = $tag; Url = [string]$release.html_url; Message = "Version $tag is available." }
+            return @{ Status = 'update'; Latest = $tag; Url = [string]$release.html_url; Message = (T 'Update.Available' -Value $tag) }
         }
-        return @{ Status = 'current'; Latest = $tag; Message = "You are on the latest version ($script:AppVersion)." }
+        return @{ Status = 'current'; Latest = $tag; Message = (T 'Update.Current' -Value $script:AppVersion) }
     } catch {
         $message = $_.Exception.Message
         if ($message -match '404') {
-            return @{ Status = 'none'; Message = 'No published release found yet.' }
+            return @{ Status = 'none'; Message = (T 'Update.None') }
         }
-        return @{ Status = 'error'; Message = "Update check unavailable: $message" }
+        return @{ Status = 'error'; Message = (T 'Update.Unreachable' -Value $message) }
     }
 }
 
@@ -1346,7 +1454,7 @@ public static extern bool SetProcessDPIAware();
     $header.Controls.Add($lblTitle)
 
     $lblSub = New-Object System.Windows.Forms.Label
-    $lblSub.Text = 'A macOS look for Windows 10 and 11 - reversible.'
+    $lblSub.Text = (T 'Ui.Subtitle')
     $lblSub.Font = $fontSmall
     $lblSub.ForeColor = $muted
     $lblSub.AutoSize = $true
@@ -1364,9 +1472,32 @@ public static extern bool SetProcessDPIAware();
     $linkVersion.Add_LinkClicked({ try { $null = & $script:System.OpenUrl $script:ProjectUrl } catch { } })
     $header.Controls.Add($linkVersion)
 
+    # Language switch: re-labels the live window without a restart.
+    $linkLang = New-Object System.Windows.Forms.LinkLabel
+    $linkLang.Text = if ($script:LangCode -eq 'ru') { 'RU | EN' } else { 'EN | RU' }
+    $linkLang.Font = $fontSmall
+    $linkLang.AutoSize = $true
+    $linkLang.LinkColor = $muted
+    $linkLang.ActiveLinkColor = $accent
+    $linkLang.LinkBehavior = 'HoverUnderline'
+    $linkLang.Location = New-Object System.Drawing.Point(498, 66)
+    $linkLang.Add_LinkClicked({
+        $next = if ($script:LangCode -eq 'ru') { 'en' } else { 'ru' }
+        $null = Import-Language -Code $next
+        $linkLang.Text = if ($script:LangCode -eq 'ru') { 'RU | EN' } else { 'EN | RU' }
+        $lblSub.Text = (T 'Ui.Subtitle')
+        $lblChoose.Text = (T 'Ui.ChooseModules')
+        $cbShortcut.Text = (T 'Ui.AddShortcut')
+        $btnApply.Text = (T 'Ui.Apply')
+        $btnRestore.Text = (T 'Ui.Restore')
+        $status.Text = ''
+        if ($null -ne $script:OnRelabel) { & $script:OnRelabel }
+    })
+    $header.Controls.Add($linkLang)
+
     # ---- module list -----------------------------------------------------
     $lblChoose = New-Object System.Windows.Forms.Label
-    $lblChoose.Text = 'CHOOSE WHAT TO INSTALL'
+    $lblChoose.Text = (T 'Ui.ChooseModules')
     $lblChoose.Font = New-Object System.Drawing.Font('Segoe UI', 8)
     $lblChoose.ForeColor = $muted
     $lblChoose.AutoSize = $true
@@ -1374,6 +1505,7 @@ public static extern bool SetProcessDPIAware();
     $form.Controls.Add($lblChoose)
 
     $checks = New-Object System.Collections.ArrayList
+    $script:ModuleRows = New-Object System.Collections.ArrayList
     $y = 134
     foreach ($m in (Get-Modules)) {
         $row = New-Object System.Windows.Forms.Panel
@@ -1400,11 +1532,12 @@ public static extern bool SetProcessDPIAware();
 
         $form.Controls.Add($row)
         [void]$checks.Add(@{ Id = $m.Id; Control = $cb })
+        [void]$script:ModuleRows.Add(@{ Id = $m.Id; Check = $cb; Detail = $lbl })
         $y += 62
     }
 
     $cbShortcut = New-Object System.Windows.Forms.CheckBox
-    $cbShortcut.Text = 'Add a desktop shortcut for later restores'
+    $cbShortcut.Text = (T 'Ui.AddShortcut')
     $cbShortcut.Font = $fontSmall
     $cbShortcut.ForeColor = $muted
     $cbShortcut.AutoSize = $true
@@ -1440,6 +1573,17 @@ public static extern bool SetProcessDPIAware();
         [System.Windows.Forms.Application]::DoEvents()
     }
 
+    # Re-apply the module titles after a language switch.
+    $script:OnRelabel = {
+        $modules = @{}
+        foreach ($m in (Get-Modules)) { $modules[$m.Id] = $m }
+        foreach ($entry in $script:ModuleRows) {
+            if (-not $modules.ContainsKey($entry.Id)) { continue }
+            $entry.Check.Text = $modules[$entry.Id].Title
+            $entry.Detail.Text = $modules[$entry.Id].Detail
+        }
+    }
+
     # ---- footer ----------------------------------------------------------
     $status = New-Object System.Windows.Forms.Label
     $status.Text = ''
@@ -1450,7 +1594,7 @@ public static extern bool SetProcessDPIAware();
     $form.Controls.Add($status)
 
     $btnApply = New-Object System.Windows.Forms.Button
-    $btnApply.Text = 'Apply theme'
+    $btnApply.Text = (T 'Ui.Apply')
     $btnApply.Size = New-Object System.Drawing.Size(150, 38)
     $btnApply.Location = New-Object System.Drawing.Point((($W - 150) / 2), ($y + 26))
     $btnApply.FlatStyle = 'Flat'
@@ -1462,7 +1606,7 @@ public static extern bool SetProcessDPIAware();
     $form.Controls.Add($btnApply)
 
     $btnRestore = New-Object System.Windows.Forms.Button
-    $btnRestore.Text = 'Restore Windows'
+    $btnRestore.Text = (T 'Ui.Restore')
     $btnRestore.Size = New-Object System.Drawing.Size(140, 38)
     $btnRestore.Location = New-Object System.Drawing.Point(($W - 150 - 12 - 140), ($y + 26))
     $btnRestore.FlatStyle = 'Flat'
@@ -1476,13 +1620,13 @@ public static extern bool SetProcessDPIAware();
         $selected = @()
         foreach ($c in $checks) { if ($c.Control.Checked) { $selected += $c.Id } }
         if ($selected.Count -eq 0) {
-            [void][System.Windows.Forms.MessageBox]::Show('Select at least one item.', $script:AppName)
+            [void][System.Windows.Forms.MessageBox]::Show((T 'Ui.SelectOne'), $script:AppName)
             return
         }
         $btnApply.Enabled = $false
         $btnRestore.Enabled = $false
         $status.ForeColor = $muted
-        $status.Text = 'Working - this can take a few minutes.'
+        $status.Text = (T 'Ui.Working')
         $status.Refresh()
         try {
             $logBox.Clear()
@@ -1490,14 +1634,14 @@ public static extern bool SetProcessDPIAware();
             $r = Invoke-Apply -ModuleIds $selected -CreateDesktopShortcut $cbShortcut.Checked
             if ($r.Failed -gt 0) {
                 $status.ForeColor = $amber
-                $status.Text = "$($r.Failed) item(s) need attention - see the log."
+                $status.Text = (T 'Ui.NeedAttention' -Value $r.Failed)
             } else {
                 $status.ForeColor = $green
-                $status.Text = 'Done. Welcome to macOS.'
+                $status.Text = (T 'Ui.Done')
             }
         } catch {
             $status.ForeColor = $red
-            $status.Text = 'Something went wrong - see the log.'
+            $status.Text = (T 'Ui.WentWrong')
             Write-Log $_.Exception.Message -Level Error
         } finally {
             $btnApply.Enabled = $true
@@ -1507,7 +1651,7 @@ public static extern bool SetProcessDPIAware();
 
     $btnRestore.Add_Click({
         $answer = [System.Windows.Forms.MessageBox]::Show(
-            'Uninstall the components and put your original settings back?',
+            (T 'Ui.ConfirmRestore'),
             $script:AppName,
             [System.Windows.Forms.MessageBoxButtons]::YesNo,
             [System.Windows.Forms.MessageBoxIcon]::Question)
@@ -1515,16 +1659,16 @@ public static extern bool SetProcessDPIAware();
         $btnApply.Enabled = $false
         $btnRestore.Enabled = $false
         $status.ForeColor = $muted
-        $status.Text = 'Restoring...'
+        $status.Text = (T 'Ui.Restoring')
         $status.Refresh()
         try {
             $logBox.Clear()
             $null = Invoke-Restore
             $status.ForeColor = $green
-            $status.Text = 'Restored. Sign out to finish.'
+            $status.Text = (T 'Ui.Restored')
         } catch {
             $status.ForeColor = $red
-            $status.Text = 'Restore failed - see the log.'
+            $status.Text = (T 'Ui.RestoreFailed')
             Write-Log $_.Exception.Message -Level Error
         } finally {
             $btnApply.Enabled = $true
@@ -1551,7 +1695,7 @@ public static extern bool SetProcessDPIAware();
         $script:LogBox = $null
     })
 
-    Write-Log ("{0} v{1} is ready. Nothing changes until you press Apply theme." -f $script:AppName, $script:AppVersion) -Level Info
+    Write-Log (T 'Ui.Ready' -Value @($script:AppName, $script:AppVersion)) -Level Info
     [void]$form.ShowDialog()
     $form.Dispose()
 }
@@ -1562,9 +1706,9 @@ public static extern bool SetProcessDPIAware();
 
 function Show-Version {
     Write-Host ''
-    Write-Host ("  {0} {1}" -f $script:AppName, $script:AppVersion) -ForegroundColor Cyan
-    Write-Host ("  Project : {0}" -f $script:ProjectUrl) -ForegroundColor Gray
-    Write-Host  '  License : GPL-3.0-or-later' -ForegroundColor Gray
+    Write-Host ("  " + (T 'Cli.VersionLine' -Value @($script:AppName, $script:AppVersion))) -ForegroundColor Cyan
+    Write-Host ("  " + (T 'Cli.Project' -Value $script:ProjectUrl)) -ForegroundColor Gray
+    Write-Host ("  " + (T 'Cli.License')) -ForegroundColor Gray
     Write-Host ''
 }
 
@@ -1579,7 +1723,7 @@ function Invoke-Elevation {
         Start-Process -FilePath $exe -Verb RunAs -ArgumentList $argList | Out-Null
         return $true
     } catch {
-        Write-Host ("  Elevation was cancelled: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+        Write-Host ("  " + (T 'Cli.ElevationCancelled' -Value $_.Exception.Message)) -ForegroundColor Yellow
         return $false
     }
 }
@@ -1588,20 +1732,27 @@ function Wait-AtEnd {
     param([int]$ExitCode = 0)
     if ($KeepOpen) {
         Write-Host ''
-        Read-Host 'Press Enter to close' | Out-Null
+        Read-Host (T 'Cli.PressEnter') | Out-Null
     }
     exit $ExitCode
 }
 
 function Invoke-Main {
+    # Pick the interface language before anything is printed.
+    if (Test-LangCode $Language) {
+        $null = Import-Language -Code $Language
+    } else {
+        $null = Import-Language -Code (Get-SystemLanguage)
+    }
+
     if ($Version) {
         Show-Version
         return 0
     }
 
     Write-Host ''
-    Write-Host ("  {0} v{1}" -f $script:AppName, $script:AppVersion) -ForegroundColor Cyan
-    Write-Host ("  {0}" -f $script:ProjectUrl) -ForegroundColor DarkGray
+    Write-Host ('  ' + (T 'Cli.VersionLine' -Value @($script:AppName, "v$script:AppVersion"))) -ForegroundColor Cyan
+    Write-Host ('  ' + (T 'Cli.Project' -Value $script:ProjectUrl)) -ForegroundColor DarkGray
     Write-Host ''
 
     if (-not (Test-Admin) -and -not $NoElevate) {
@@ -1613,9 +1764,9 @@ function Invoke-Main {
         if ($NoExplorerRestart) { $forward += '-NoExplorerRestart' }
         if ($KeepOpen)       { $forward += '-KeepOpen' }
 
-        Write-Host '  Administrator rights are needed - asking for permission...' -ForegroundColor Yellow
+        Write-Host ('  ' + (T 'Cli.NeedAdmin')) -ForegroundColor Yellow
         if (Invoke-Elevation -Arguments $forward) { return 0 }
-        Write-Host '  Could not elevate. Right-click Launch.cmd and choose "Run as administrator".' -ForegroundColor Red
+        Write-Host ('  ' + (T 'Cli.ElevationRefused')) -ForegroundColor Red
         return 1
     }
 
