@@ -94,7 +94,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:AppName     = 'macOSify'
-$script:AppVersion  = '1.3.6'
+$script:AppVersion  = '1.3.7'
 $script:ProjectUrl  = 'https://github.com/JohnBirlich/MacOS_Theme'
 $script:IssuesUrl   = 'https://github.com/JohnBirlich/MacOS_Theme/issues/new/choose'
 $script:ReleasesApi = 'https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest'

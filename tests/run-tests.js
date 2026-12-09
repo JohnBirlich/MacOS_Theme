@@ -1113,11 +1113,18 @@ check('every bash block in PUSH.md runs on its own and sets what it uses', () =>
       for (const name of ['git', 'gh', 'zip', 'sha256sum', 'node', 'gpg', 'sed', 'cat']) {
         assert(!new RegExp(`\\b${name} =\\b`).test(body), `space before = sets no variable (${firstLine})`);
       }
-      const declared = new Set([...body.matchAll(/\b([A-Z][A-Z0-9_]*)=/g)].map((m) => m[1]));
-      for (const used of [...body.matchAll(/\$\{?([A-Z][A-Z0-9_]*)\}?/g)].map((m) => m[1])) {
-        // $GITHUB_ENV and friends come from the runner, not from the block
-        if (/^GITHUB_|^HOME$|^PATH$/.test(used)) { continue; }
-        assert(declared.has(used), `$${used} is read but never set in the same block (${firstLine})`);
+      // Walk the block in order. Collecting every assignment first would pass a
+      // variable that is only set *after* the line that reads it - the exact
+      // shape of the §7 bug, just moved two lines down.
+      const assigned = new Set();
+      for (const line of body.split('\n')) {
+        if (/^\s*#/.test(line)) { continue; }   // comments read nothing
+        for (const used of [...line.matchAll(/\$\{?([A-Z][A-Z0-9_]*)\}?/g)].map((m) => m[1])) {
+          // $GITHUB_ENV and friends come from the runner, not from the block
+          if (/^GITHUB_|^HOME$|^PATH$|^TMPDIR$/.test(used)) { continue; }
+          assert(assigned.has(used), `$${used} is read on line ${JSON.stringify(line.trim())} but set only later, or never (${firstLine})`);
+        }
+        for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]*)=/g)) { assigned.add(m[1]); }
       }
     }
     return;
@@ -1127,11 +1134,16 @@ check('every bash block in PUSH.md runs on its own and sets what it uses', () =>
   // node is stubbed too: one block says "run the suite", and letting it really
   // run it would make this check recurse into itself. gpg is stubbed because a
   // machine that publishes releases may well have no GnuPG on it at all.
-  const stubs = ['git', 'gh', 'zip', 'sha256sum', 'node', 'gpg'];
+  // cat is stubbed as well: a documentation block that writes a file must not
+  // write it into the machine running the suite. See the TMPDIR assertion below.
+  const stubs = ['git', 'gh', 'zip', 'sha256sum', 'node', 'gpg', 'cat'];
   // A block must stand alone: nothing may rely on an earlier block having run.
   // The second run happens in a bare directory that holds only the script.
   const alone = fs.mkdtempSync(path.join(os.tmpdir(), 'macosify-alone-'));
   fs.copyFileSync(path.join(ROOT, 'MacOSify.ps1'), path.join(alone, 'MacOSify.ps1'));
+  // TMPDIR points into the throwaway directory, so a block that writes a file
+  // has to write it there. Found in review: `${TMPDIR:-/tmp}` did not exist yet,
+  // and the suite really created /tmp/ruleset.json on the machine running it.
   const env = { PATH: stubDir + ':' + process.env.PATH, HOME: stubDir, TMPDIR: stubDir };
   try {
     for (const name of stubs) {
@@ -1153,6 +1165,12 @@ check('every bash block in PUSH.md runs on its own and sets what it uses', () =>
       });
       assertEqual(run2.status, 0, `a block needs an earlier block (${firstLine}): ${run2.stderr.trim()}`);
       assertEqual(run2.stdout, run1.stdout, `a block behaves differently outside the repo root (${firstLine})`);
+    }
+
+    // Nothing may be written outside TMPDIR: a suite that litters the machine
+    // running it is a small version of the problem this project is about.
+    for (const line of docs.match(/\$\{TMPDIR:-[^}]*}|[^\s"']*\/tmp\/[^\s"']*/g) || []) {
+      assert(!/^['"]?\/tmp\//.test(line), `PUSH.md writes to ${line} instead of ${'${TMPDIR:-/tmp}'}`);
     }
   } finally {
     fs.rmSync(stubDir, { recursive: true, force: true });
