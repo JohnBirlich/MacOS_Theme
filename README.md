@@ -15,19 +15,31 @@ macOSify придаёт Windows 10 и 11 вид рабочего стола macO
   удаляются, значения реестра возвращаются с исходным типом, а те, которых
   раньше не было, удаляются (а не обнуляются); обои возвращаются на место.
 
-## Язык интерфейса
+## Языки интерфейса
 
-Приложение поддерживает **русский и английский**. Язык определяется по языку
-системы (если есть подходящий файл перевода), переключается ссылкой **EN | RU**
-в окне и задаётся вручную:
+Приложение говорит на **шести языках**: английский, русский, немецкий,
+китайский (упрощённый), японский и корейский.
+
+| Код | Язык | Файл |
+|---|---|---|
+| `en` | English | `lang\en.txt` |
+| `ru` | Русский | `lang\ru.txt` |
+| `de` | Deutsch | `lang\de.txt` |
+| `zh` | 简体中文 | `lang\zh.txt` |
+| `ja` | 日本語 | `lang\ja.txt` |
+| `ko` | 한국어 | `lang\ko.txt` |
+
+Язык выбирается по языку системы (для китайского `zh-CN`, `zh-Hans`, `zh-TW` и
+`zh-Hant` все сводятся к `zh`), переключается значком **EN >** в шапке окна —
+он идёт по кругу EN → RU → DE → ZH → JA → KO — и задаётся вручную:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Language ru
+powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Language de
 ```
 
-Переводы лежат в `lang\en.txt` и `lang\ru.txt` в формате `Ключ=Текст`.
-Чтобы добавить язык, достаточно положить рядом `lang\de.txt` — остальной код
-менять не нужно, а недостающие строки автоматически берутся из английского.
+Переводы лежат в `lang\<код>.txt` в формате `Ключ=Текст`. Чтобы добавить язык,
+достаточно положить рядом ещё один файл: код менять не нужно, а недостающие
+строки автоматически берутся из английского. Файлы должны быть в UTF-8 без BOM.
 
 ## Требования
 
@@ -93,7 +105,7 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Version
 | `-Apply` | Применить без окна |
 | `-Restore` | Отменить последнее применение и выйти |
 | `-Only core,taskbar` | Подмножество модулей для `-Apply` |
-| `-Language en\|ru` | Язык интерфейса (по умолчанию — язык системы) |
+| `-Language en\|ru\|de\|zh\|ja\|ko` | Язык интерфейса (по умолчанию — язык системы) |
 | `-Version` | Версия, адрес проекта и лицензия. Не требует повышения прав |
 | `-KeepOpen` | Ждать Enter перед закрытием (используется в `.cmd`) |
 | `-NoElevate` | Не пытаться перезапуститься с правами администратора |
@@ -148,7 +160,7 @@ node tests/run-tests.js
 версий, каталог модулей, полное применение, устойчивость к ошибкам пакетов и
 отсутствию `winget`, круговой тест «применить → восстановить» (точное состояние
 реестра, типы значений, обои, пресет, ярлык, `state.json`), проверка обновлений,
-локализация (включая полноту русской таблицы) и упаковка репозитория.
+локализация (все шесть таблиц, совпадение ключей и плейсхолдеров) и упаковка репозитория.
 
 ## Лицензия
 
@@ -177,19 +189,31 @@ way it was**.
   registry values are written back with their original type, values that did
   not exist are deleted (not zeroed), and the original wallpaper returns.
 
-## Interface language
+## Interface languages
 
-macOSify speaks **English and Russian**. The language follows the Windows
-display language when a matching translation exists, can be switched with the
-**EN | RU** link in the window, and can be forced:
+macOSify speaks **six languages**: English, Russian, German, Simplified Chinese,
+Japanese and Korean.
+
+| Code | Language | File |
+|---|---|---|
+| `en` | English | `lang\en.txt` |
+| `ru` | Русский | `lang\ru.txt` |
+| `de` | Deutsch | `lang\de.txt` |
+| `zh` | 简体中文 | `lang\zh.txt` |
+| `ja` | 日本語 | `lang\ja.txt` |
+| `ko` | 한국어 | `lang\ko.txt` |
+
+The language follows the Windows display language (`zh-CN`, `zh-Hans`, `zh-TW`
+and `zh-Hant` all map to `zh`), can be cycled with the **EN >** badge in the
+window header (EN -> RU -> DE -> ZH -> JA -> KO), and can be forced:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Language ru
+powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Language de
 ```
 
-Strings live in `lang\en.txt` and `lang\ru.txt` as `Key=Text`. Adding a language
-is just adding `lang\de.txt` — no code changes, and any key missing from a
-translation falls back to English.
+Strings live in `lang\<code>.txt` as `Key=Text`. Adding a language is just adding
+a file - no code changes - and any key missing from a translation falls back to
+English. Files must be UTF-8 without a BOM.
 
 ## Requirements
 
@@ -255,7 +279,7 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Version
 | `-Apply` | Apply without opening the GUI |
 | `-Restore` | Undo the last apply and exit |
 | `-Only core,taskbar` | Module subset for `-Apply` (defaults to the default set) |
-| `-Language en\|ru` | Interface language (defaults to the Windows display language) |
+| `-Language en\|ru\|de\|zh\|ja\|ko` | Interface language (defaults to the Windows display language) |
 | `-Version` | Print version, project URL and licence, then exit. Never elevates |
 | `-KeepOpen` | Wait for Enter before closing (used by the `.cmd` files) |
 | `-NoElevate` | Never try to re-launch elevated |
@@ -316,8 +340,8 @@ There are no npm dependencies. A run covers colour conversion, registry path
 parsing, version comparison, the module catalogue, a full apply, resilience
 against failing packages and missing `winget`, the apply/restore round trip
 (exact registry state, value types, wallpaper, preset, shortcut, `state.json`),
-the update check, localisation (including Russian table completeness) and the
-repository's own packaging.
+the update check, localisation (all six tables, key and placeholder parity) and
+the repository's own packaging.
 
 ## Licence
 

@@ -1,0 +1,113 @@
+# macOSify - Japanese strings
+# 書式: Key=Text。{0}、{1} などのプレースホルダーは T 関数が埋めます。
+# # で始まる行はコメントです。UTF-8（BOM なし）で保存してください。
+
+# ---------------------------------------------------------------- UI: header
+Ui.Subtitle=Windows 10/11 を macOS 風にする外観。いつでも元に戻せます。
+
+# ------------------------------------------------------------ UI: module list
+Ui.ChooseModules=インストールする項目を選択
+Ui.AddShortcut=後で元に戻せるようデスクトップにショートカットを作成
+
+# ------------------------------------------------------------------- UI: buttons
+Ui.Apply=テーマを適用
+Ui.Restore=Windows を元に戻す
+Ui.Working=処理中です。数分かかることがあります。
+Ui.Restoring=元に戻しています…
+Ui.Done=完了しました。macOS へようこそ。
+Ui.NeedAttention={0} 件の確認が必要です。ログを参照してください。
+Ui.WentWrong=問題が発生しました。ログを参照してください。
+Ui.SelectOne=少なくとも 1 つ選択してください。
+Ui.ConfirmRestore=インストールしたコンポーネントを削除し、元の設定に戻しますか？
+Ui.Restored=元に戻しました。サインアウトすると完了します。
+Ui.RestoreFailed=元に戻せませんでした。ログを参照してください。
+Ui.Ready={0} v{1} の準備ができました。「テーマを適用」を押すまで何も変更されません。
+
+# --------------------------------------------------------------- console / log
+Log.WallpaperNone=独自の壁紙が設定されていないため、バックアップするものはありません。
+Log.WallpaperMissing=現在の壁紙ファイルが見つかりません（{0}）。パスのみ記憶します。
+Log.WallpaperBacked=壁紙をバックアップしました（{0}）。
+Log.WallpaperBackupFailed=壁紙をバックアップできませんでした: {0}
+Log.WallpaperGone=元の壁紙は利用できなくなりました。現在の壁紙をそのまま使います。
+Log.WallpaperRestored=元の壁紙を復元しました。
+Log.WallpaperRestoreFailed=壁紙を復元できませんでした: {0}
+Log.StateUnreadable=バックアップファイルを読み取れないため無視します: {0}
+Log.StateSaved=バックアップを {0} に書き込みました
+Log.WallpaperSet=壁紙を Sonoma のグラデーションに設定しました。
+Log.WallpaperAssetMissing={0} に壁紙ファイルがありません。現在の壁紙を保持します。
+Log.DarkMode=ダークモードと透明効果を有効にしました。
+Log.Accent=アクセントカラーを macOS ブルー #0A84FF に設定しました（ABGR {0}）。
+Log.Taskbar=タスクバーを中央揃えにし、ウィジェット・チャット・タスクビューを非表示にしました。
+Log.PackagesDisabled=この実行ではパッケージのインストールが無効です。
+Log.SeelenInstalled=Seelen UI をインストールしました。
+Log.SeelenHint=Seelen: 設定で Dock とトップバーを有効にしてください（初回起動ウィザード）。
+Log.TranslucentInstalled=TranslucentTB をインストールしました。
+Log.TranslucentKept=TranslucentTB には既存の設定があるため、そのままにします。
+Log.TranslucentPreset=TranslucentTB のアクリルプリセットを書き込みました。
+Log.MicaInstalled=Mica For Everyone をインストールしました。
+Log.MicaHint=Mica: ウィンドウで既定の背景を Acrylic に設定してください。
+Log.PowerToysInstalled=PowerToys をインストールしました。
+Log.WindhawkInstalled=Windhawk をインストールしました。
+Log.Started={0} v{1}
+Log.Selected=選択: {0}
+Log.EarlierBackup=以前のバックアップが存在するため上書きされます。直前の適用を取り消したい場合は、先に「Windows を元に戻す」を実行してください。
+Log.CreatingRestorePoint=システムの復元ポイントを作成しています…
+Log.RestorePointCreated=復元ポイントを作成しました。
+Log.NoRestorePoint=復元ポイントを作成できませんでした（{0}）。続行します。ファイルへのバックアップは作成されます。
+Log.BackingUp=壁紙と現在の設定をバックアップしています…
+Log.WebView2Missing=WebView2 ランタイムが見つかりません。Seelen UI に必要です（winget install Microsoft.EdgeWebView2Runtime）。
+Log.ModuleFailed=「{0}」が失敗しました: {1}
+Log.ShortcutCreated=デスクトップにショートカットを作成しました: {0}
+Log.ShortcutSkipped=ショートカットをスキップしました: {0} が見つかりません。
+Log.ShortcutSkippedReason=ショートカットをスキップしました: {0}
+Log.RestartingExplorer=変更を反映するためエクスプローラーを再起動しています…
+Log.ExplorerRestarted=エクスプローラーを再起動しました。
+Log.ExplorerFailed=エクスプローラーを自動で再起動できませんでした: {0}
+Log.FinishedAttention=完了しましたが、{0} 件の確認が必要です。
+Log.AllDone=完了しました。macOS へようこそ。
+Log.Restoring=Windows を元に戻しています…
+Log.NoBackup=バックアップが見つかりません。この PC は macOSify で設定されていないため、元に戻すものはありません。
+Log.Uninstalling={0} をアンインストールしています
+Log.UninstallSoftFailed=winget で {0} を削除できませんでした。「設定 > アプリ」から削除してください。
+Log.UninstallFailed={0} のアンインストールに失敗しました: {1}
+Log.CleanupFailed=「{0}」の後片付けに失敗しました: {1}
+Log.ShortcutRemoved=デスクトップのショートカットを削除しました。
+Log.ShortcutRemoveFailed=ショートカットを削除できませんでした: {0}
+Log.ValueRestoreFailed={0}\{1} を復元できませんでした: {2}
+Log.RegistryRestored=レジストリを復元しました: {0} 個の値を書き戻し、{1} 個を削除しました。
+Log.RestoreComplete=復元が完了しました。サインアウトするかエクスプローラーを再起動するとタスクバーが戻ります。
+Log.RevertKeptTranslucent=TranslucentTB の設定は macOSify が作成したものではないため、そのままにします。
+
+# -------------------------------------------------------------- update check
+Update.None=公開されたリリースはまだありません。
+Update.Available=バージョン {0} が利用可能です。
+Update.Current=最新バージョンです（{0}）。
+Update.Unreachable=更新を確認できません: {0}
+
+# --------------------------------------------------------------- modules: text
+Module.core.Title=macOS Sonoma の外観
+Module.core.Detail=壁紙、ダークモード、macOS ブルーのアクセント、透明効果
+Module.taskbar.Title=タスクバーとシェル
+Module.taskbar.Detail=アイコンを中央揃え、ウィジェット／チャット／タスクビューを無効化、検索はアイコン表示
+Module.seelen.Title=Dock とメニューバー
+Module.seelen.Detail=Seelen UI: フローティング Dock、トップバー、Spotlight 風ランチャー
+Module.translucenttb.Title=透明なタスクバー
+Module.translucenttb.Detail=TranslucentTB とすりガラス調アクリルのプリセット
+Module.mica.Title=すりガラス調のタイトルバー
+Module.mica.Detail=Mica For Everyone: デスクトップアプリにアクリル背景を適用
+Module.powertoys.Title=PowerToys（任意）
+Module.powertoys.Detail=FancyZones、Run（Spotlight 風）、キーボード再割り当て
+Module.windhawk.Title=Windhawk（任意）
+Module.windhawk.Detail=タスクバーとスタートメニューのコミュニティ MOD
+
+# ------------------------------------------------------------------ CLI text
+Cli.VersionLine={0} {1}
+Cli.Project=プロジェクト : {0}
+Cli.License=ライセンス : GPL-3.0-or-later
+Cli.NeedAdmin=管理者権限が必要です。許可を求めています…
+Cli.ElevationCancelled=権限の昇格がキャンセルされました: {0}
+Cli.ElevationRefused=権限を昇格できませんでした。Launch.cmd を右クリックして「管理者として実行」を選んでください。
+Cli.PressEnter=Enter キーで閉じる
+
+# ------------------------------------------------------------------- errors
+Error.UnknownModule=不明なモジュール「{0}」です。使用できるモジュール: {1}

@@ -205,9 +205,9 @@ function seedDefaultMachine(host) {
 console.log('\nmacOSify test suite\n===================\n');
 
 console.log('Parsing and structure');
-check('the script parses completely (48 functions expected)', () => {
+check('the script parses completely (51 functions expected)', () => {
   const fnCount = AST.body.filter((s) => s.type === 'function').length;
-  assertEqual(fnCount, 48, 'function count');
+  assertEqual(fnCount, 51, 'function count');
 });
 
 check('the entry point checks -Language before it asks for elevation', () => {
@@ -775,8 +775,10 @@ check('the update check runs on a timer, not on the startup path', () => {
 console.log('\nLocalisation');
 // ---------------------------------------------------------------------------
 
-check('both language files exist and are plain UTF-8 key=value tables', () => {
-  for (const code of ['en', 'ru']) {
+const LANGS = ['en', 'ru', 'de', 'zh', 'ja', 'ko'];
+
+check('all six language files exist and are plain UTF-8 key=value tables', () => {
+  for (const code of LANGS) {
     const file = path.join(ROOT, 'lang', `${code}.txt`);
     assert(fs.existsSync(file), `lang/${code}.txt is missing`);
     const text = fs.readFileSync(file, 'utf8');
@@ -789,16 +791,46 @@ check('both language files exist and are plain UTF-8 key=value tables', () => {
   }
 });
 
-check('the English and Russian tables define exactly the same keys', () => {
+check('every language table defines exactly the keys en.txt has', () => {
   const read = (code) => new Set(fs.readFileSync(path.join(ROOT, 'lang', `${code}.txt`), 'utf8')
     .split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#'))
     .map((l) => l.slice(0, l.indexOf('=')).trim()));
   const en = read('en');
-  const ru = read('ru');
-  const missingRu = [...en].filter((k) => !ru.has(k));
-  const extraRu = [...ru].filter((k) => !en.has(k));
-  assertEqual(missingRu, [], 'keys missing from ru.txt');
-  assertEqual(extraRu, [], 'keys in ru.txt that en.txt does not have');
+  for (const code of LANGS.filter((c) => c !== 'en')) {
+    const other = read(code);
+    assertEqual([...en].filter((k) => !other.has(k)), [], `keys missing from ${code}.txt`);
+    assertEqual([...other].filter((k) => !en.has(k)), [], `keys in ${code}.txt that en.txt does not have`);
+  }
+});
+
+check('placeholders survive translation (no {0} lost or duplicated)', () => {
+  const read = (code) => {
+    const table = {};
+    for (const line of fs.readFileSync(path.join(ROOT, 'lang', `${code}.txt`), 'utf8').split(/\r?\n/)) {
+      const s = line.trim();
+      if (!s || s.startsWith('#')) continue;
+      const at = s.indexOf('=');
+      table[s.slice(0, at).trim()] = s.slice(at + 1);
+    }
+    return table;
+  };
+  const holes = (text) => (text.match(/\{\d+\}/g) || []).sort().join(',');
+  const en = read('en');
+  for (const code of LANGS.filter((c) => c !== 'en')) {
+    const other = read(code);
+    for (const key of Object.keys(en)) {
+      assertEqual(holes(other[key]), holes(en[key]), `${code}.txt ${key}`);
+    }
+  }
+});
+
+check('the language switch cycles through all six codes', () => {
+  const ctx = boot();
+  const seen = [];
+  let code = 'en';
+  for (let i = 0; i < 6; i++) { seen.push(code); code = run(ctx, 'Get-NextLangCode', { Code: code }); }
+  assertEqual(seen, ['en', 'ru', 'de', 'zh', 'ja', 'ko'], 'cycle order');
+  assertEqual(code, 'en', 'wraps around');
 });
 
 check('English is the default and T fills placeholders', () => {
@@ -824,10 +856,46 @@ check('-Language ru switches the interface to Russian', () => {
   assertEqual(run(ctx, 'T', { Key: 'Module.core.Title' }), 'Вид macOS Sonoma', 'module title');
 });
 
+check('German, Chinese, Japanese and Korean all translate the buttons', () => {
+  const expected = {
+    de: ['Design anwenden', 'Windows zurücksetzen'],
+    zh: ['应用主题', '还原 Windows'],
+    ja: ['テーマを適用', 'Windows を元に戻す'],
+    ko: ['테마 적용', 'Windows 되돌리기'],
+  };
+  for (const [code, [apply, restore]] of Object.entries(expected)) {
+    const ctx = boot();
+    assertEqual(run(ctx, 'Test-LangCode', { Code: code }), true, `${code} is shipped`);
+    assertEqual(run(ctx, 'Import-Language', { Code: code }), code, `${code} active`);
+    assertEqual(run(ctx, 'T', { Key: 'Ui.Apply' }), apply, `${code} apply button`);
+    assertEqual(run(ctx, 'T', { Key: 'Ui.Restore' }), restore, `${code} restore button`);
+  }
+});
+
+check('Windows cultures map onto the shipped translations', () => {
+  const ctx = boot();
+  const map = {
+    'de-DE': 'de', 'de-AT': 'de',
+    'ru-RU': 'ru',
+    'zh-CN': 'zh', 'zh-Hans-CN': 'zh', 'zh-TW': 'zh', 'zh-Hant': 'zh',
+    'ja-JP': 'ja', 'ko-KR': 'ko',
+    'en-US': 'en', 'en-GB': 'en',
+    'fr-FR': '', 'pt-BR': '',
+  };
+  for (const [name, code] of Object.entries(map)) {
+    assertEqual(run(ctx, 'ConvertTo-LangCode', { Name: name }), code, name);
+  }
+});
+
+check('the two letter badge for each code is what the window shows', () => {
+  const ctx = boot();
+  assertEqual(LANGS.map((c) => run(ctx, 'Get-LangLabel', { Code: c })), ['EN', 'RU', 'DE', 'ZH', 'JA', 'KO'], 'badges');
+});
+
 check('a language code with no file falls back to English, not to blank labels', () => {
   const ctx = boot();
-  assertEqual(run(ctx, 'Test-LangCode', { Code: 'de' }), false, 'de is not shipped');
-  assertEqual(run(ctx, 'Import-Language', { Code: 'de' }), 'en', 'falls back');
+  assertEqual(run(ctx, 'Test-LangCode', { Code: 'fr' }), false, 'fr is no longer shipped');
+  assertEqual(run(ctx, 'Import-Language', { Code: 'fr' }), 'en', 'falls back');
   assertEqual(run(ctx, 'T', { Key: 'Ui.Apply' }), 'Apply theme', 'still English');
 });
 
@@ -880,7 +948,8 @@ console.log('\nDocs and packaging');
 const required = [
   'MacOSify.ps1', 'Launch.cmd', 'Uninstall.cmd', 'README.md', 'LICENSE',
   'CHANGELOG.md', 'PUSH.md', '.gitignore',
-  'assets/wallpaper-sonoma.jpg', 'lang/en.txt', 'lang/ru.txt',
+  'assets/wallpaper-sonoma.jpg',
+  'lang/en.txt', 'lang/ru.txt', 'lang/de.txt', 'lang/zh.txt', 'lang/ja.txt', 'lang/ko.txt',
 ];
 for (const rel of required) {
   check(`repository contains ${rel}`, () => {
@@ -906,6 +975,13 @@ check('.gitignore keeps backups, logs and shortcuts out of git', () => {
   const ignore = fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8');
   for (const needle of ['state.json', 'activity.log', '*.lnk']) {
     assert(ignore.includes(needle), `.gitignore does not cover ${needle}`);
+  }
+});
+
+check('the .cmd launchers switch the console to UTF-8 for CJK output', () => {
+  for (const name of ['Launch.cmd', 'Uninstall.cmd']) {
+    const text = fs.readFileSync(path.join(ROOT, name), 'utf8');
+    assert(text.includes('chcp 65001'), `${name} must run chcp 65001`);
   }
 });
 

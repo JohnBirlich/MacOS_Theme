@@ -39,9 +39,9 @@
     Do not restart Explorer at the end.
 
 .PARAMETER Language
-    Interface language: en or ru. Uses the file lang\<code>.txt next to this
-    script. Defaults to the Windows display language, falling back to English.
-    A code with no matching file is ignored rather than failing the run.
+    Interface language: en, ru, de, zh, ja or ko. Uses the file lang\<code>.txt
+    next to this script. Defaults to the Windows display language, falling back
+    to English. A code with no matching file is ignored rather than failing.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1
@@ -80,7 +80,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:AppName     = 'macOSify'
-$script:AppVersion  = '1.1.0'
+$script:AppVersion  = '1.2.0'
 $script:ProjectUrl  = 'https://github.com/JohnBirlich/MacOS_Theme'
 $script:IssuesUrl   = 'https://github.com/JohnBirlich/MacOS_Theme/issues/new/choose'
 $script:ReleasesApi = 'https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest'
@@ -98,15 +98,28 @@ $script:CreatedShortcut = $null
 $script:Options         = @{ SkipPackages = $false; TrackWrites = $true }
 
 # ---------------------------------------------------------------------------
-# Localisation (English + Russian)
+# Localisation (English, Russian, German, Chinese, Japanese, Korean)
 # ---------------------------------------------------------------------------
 # Strings live in lang\<code>.txt next to this script: one Key=Text per line.
-# {0}, {1} ... are filled in by T. Adding a language = adding a file; the first
-# two letter codes that exist are what -Language accepts.
+# {0}, {1} ... are filled in by T. Adding a language = adding a file; any code
+# that has a file is accepted, and the shipped order below is what the EN | RU
+# switch in the window cycles through.
 
 $script:LangDir     = Join-Path $script:ScriptRoot 'lang'
 $script:LangStrings = @{}
 $script:LangCode    = 'en'
+
+# Order matters only for the language switch in the window. The labels are not
+# translated on purpose: you must be able to find your own language from any
+# other one.
+$script:LangOrder = @(
+    @{ Code = 'en'; Label = 'EN' }
+    @{ Code = 'ru'; Label = 'RU' }
+    @{ Code = 'de'; Label = 'DE' }
+    @{ Code = 'zh'; Label = 'ZH' }
+    @{ Code = 'ja'; Label = 'JA' }
+    @{ Code = 'ko'; Label = 'KO' }
+)
 
 function Test-LangCode {
     <# True when lang\<code>.txt exists. Used to validate -Language. #>
@@ -116,19 +129,76 @@ function Test-LangCode {
     return (Test-Path -LiteralPath $file)
 }
 
+function ConvertTo-LangCode {
+    <#
+        Map a culture name to one of our resource codes, or '' when there is no
+        matching translation. Handles the Chinese scripts (zh-Hans / zh-CN /
+        zh-SG -> zh, zh-Hant / zh-TW / zh-HK -> zh) as well as plain languages.
+    #>
+    param([string]$Name)
+
+    if ([string]::IsNullOrWhiteSpace($Name)) { return '' }
+    $lower = $Name.Trim().ToLowerInvariant()
+
+    # exact match first: en, ru, de, zh, ja, ko
+    if (Test-LangCode $lower) { return $lower }
+
+    # zh-Hans, zh-Hant, zh-CN, sr-Latn-RS ...
+    $parts = $lower -split '[-_]'
+    if ($parts.Count -gt 0) {
+        $primary = $parts[0]
+        if ($primary -eq 'zh') { return 'zh' }
+        if (Test-LangCode $primary) { return $primary }
+    }
+
+    # Windows has no bare "zh" culture: Chinese is reported as zh-CN, zh-TW ...
+    if ($lower.StartsWith('zh')) { return 'zh' }
+    return ''
+}
+
 function Get-SystemLanguage {
-    <# Map the Windows display language to one of our resource codes. #>
+    <# Windows display language -> resource code, English when nothing matches. #>
     try {
         $culture = [System.Globalization.CultureInfo]::CurrentUICulture
-        $two = [string]$culture.TwoLetterISOLanguageName
-        if ($two -and (Test-LangCode $two)) { return $two.ToLowerInvariant() }
-        $parent = $culture.Parent
-        if ($parent) {
-            $twoParent = [string]$parent.TwoLetterISOLanguageName
-            if ($twoParent -and (Test-LangCode $twoParent)) { return $twoParent.ToLowerInvariant() }
+        foreach ($name in @($culture.Name, [string]$culture.TwoLetterISOLanguageName, $culture.Parent.Name, [string]$culture.Parent.TwoLetterISOLanguageName)) {
+            $code = ConvertTo-LangCode -Name $name
+            if ($code -ne '') { return $code }
         }
+        # Last resort: the registry value Windows itself uses for the UI language
+        try {
+            $v = Get-RegValue -Key 'HKCU:\Control Panel\Desktop' -Name 'PreferredUILanguages'
+            if ($null -ne $v) {
+                foreach ($candidate in ([string]$v.Value -split ',')) {
+                    $code = ConvertTo-LangCode -Name $candidate
+                    if ($code -ne '') { return $code }
+                }
+            }
+        } catch { }
     } catch { }
     return 'en'
+}
+
+function Get-LangLabel {
+    <# The two letter badge shown in the window for a code. #>
+    param([string]$Code)
+    foreach ($entry in $script:LangOrder) {
+        if ($entry.Code -eq $Code) { return $entry.Label }
+    }
+    return $Code.ToUpperInvariant()
+}
+
+function Get-NextLangCode {
+    <# Cycle EN -> RU -> DE -> ZH -> JA -> KO -> EN, skipping files that are absent. #>
+    param([string]$Code)
+
+    $codes = @()
+    foreach ($entry in $script:LangOrder) {
+        if (Test-LangCode $entry.Code) { $codes += $entry.Code }
+    }
+    if ($codes.Count -eq 0) { return 'en' }
+    $index = [Array]::IndexOf($codes, $Code)
+    if ($index -lt 0 -or $index -eq ($codes.Count - 1)) { return $codes[0] }
+    return $codes[$index + 1]
 }
 
 function Import-Language {
@@ -166,7 +236,7 @@ function Import-Language {
             foreach ($k in $chosen.Keys) { $en[$k] = $chosen[$k] }
         }
         $script:LangStrings = $en
-        $script:LangCode = if ($en.Count -gt 0) { 'en' } else { 'en' }
+        $script:LangCode = 'en'
         return $script:LangCode
     }
 
@@ -1474,7 +1544,7 @@ public static extern bool SetProcessDPIAware();
 
     # Language switch: re-labels the live window without a restart.
     $linkLang = New-Object System.Windows.Forms.LinkLabel
-    $linkLang.Text = if ($script:LangCode -eq 'ru') { 'RU | EN' } else { 'EN | RU' }
+    $linkLang.Text = ('{0} >' -f (Get-LangLabel $script:LangCode))
     $linkLang.Font = $fontSmall
     $linkLang.AutoSize = $true
     $linkLang.LinkColor = $muted
@@ -1482,9 +1552,9 @@ public static extern bool SetProcessDPIAware();
     $linkLang.LinkBehavior = 'HoverUnderline'
     $linkLang.Location = New-Object System.Drawing.Point(498, 66)
     $linkLang.Add_LinkClicked({
-        $next = if ($script:LangCode -eq 'ru') { 'en' } else { 'ru' }
+        $next = Get-NextLangCode -Code $script:LangCode
         $null = Import-Language -Code $next
-        $linkLang.Text = if ($script:LangCode -eq 'ru') { 'RU | EN' } else { 'EN | RU' }
+        $linkLang.Text = ('{0} >' -f (Get-LangLabel $script:LangCode))
         $lblSub.Text = (T 'Ui.Subtitle')
         $lblChoose.Text = (T 'Ui.ChooseModules')
         $cbShortcut.Text = (T 'Ui.AddShortcut')

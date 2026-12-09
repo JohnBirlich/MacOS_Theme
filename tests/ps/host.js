@@ -421,6 +421,12 @@ function buildHost(options = {}) {
     },
     'array': {
       Reverse: (args) => { args[0].reverse(); return null; },
+      IndexOf: (args) => {
+        const [items, value] = args;
+        const list = toIterable(items);
+        for (let i = 0; i < list.length; i++) if (list[i] === value) return i;
+        return -1;
+      },
       Sort: (args) => { args[0].sort(); return null; },
       Clear: () => null,
     },

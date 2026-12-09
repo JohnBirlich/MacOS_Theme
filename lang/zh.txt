@@ -1,0 +1,113 @@
+# macOSify - Simplified Chinese strings
+# 格式：Key=Text。{0}、{1} 等占位符由 T 函数填入。
+# 以 # 开头的行是注释。请使用 UTF-8（无 BOM）。
+
+# ---------------------------------------------------------------- UI: header
+Ui.Subtitle=为 Windows 10 和 11 打造的 macOS 风格外观，可完全还原。
+
+# ------------------------------------------------------------ UI: module list
+Ui.ChooseModules=选择要安装的内容
+Ui.AddShortcut=在桌面创建快捷方式，方便以后还原
+
+# ------------------------------------------------------------------- UI: buttons
+Ui.Apply=应用主题
+Ui.Restore=还原 Windows
+Ui.Working=正在处理——可能需要几分钟。
+Ui.Restoring=正在还原……
+Ui.Done=完成。欢迎来到 macOS。
+Ui.NeedAttention={0} 项需要注意——请查看日志。
+Ui.WentWrong=出了点问题——请查看日志。
+Ui.SelectOne=请至少选择一项。
+Ui.ConfirmRestore=卸载已安装的组件并恢复原始设置吗？
+Ui.Restored=已还原。注销后即可完成。
+Ui.RestoreFailed=还原失败——请查看日志。
+Ui.Ready={0} v{1} 已就绪。按下“应用主题”之前不会做任何更改。
+
+# --------------------------------------------------------------- console / log
+Log.WallpaperNone=未设置自定义壁纸，无需备份。
+Log.WallpaperMissing=当前壁纸文件已丢失（{0}）；只会记录路径。
+Log.WallpaperBacked=壁纸已备份（{0}）。
+Log.WallpaperBackupFailed=无法备份壁纸：{0}
+Log.WallpaperGone=原始壁纸已不可用；保留当前壁纸。
+Log.WallpaperRestored=原始壁纸已恢复。
+Log.WallpaperRestoreFailed=无法恢复壁纸：{0}
+Log.StateUnreadable=备份文件无法读取，将被忽略：{0}
+Log.StateSaved=备份已写入 {0}
+Log.WallpaperSet=壁纸已设为 Sonoma 渐变。
+Log.WallpaperAssetMissing=在 {0} 未找到壁纸文件——保留当前壁纸。
+Log.DarkMode=深色模式和透明效果已开启。
+Log.Accent=强调色已设为 macOS 蓝 #0A84FF（ABGR {0}）。
+Log.Taskbar=任务栏居中；小组件、聊天和任务视图已隐藏。
+Log.PackagesDisabled=本次运行已禁用软件包安装。
+Log.SeelenInstalled=Seelen UI 已安装。
+Log.SeelenHint=Seelen：请在设置中开启 Dock 和顶栏（首次启动向导）。
+Log.TranslucentInstalled=TranslucentTB 已安装。
+Log.TranslucentKept=TranslucentTB 已有设置，将保持原样。
+Log.TranslucentPreset=TranslucentTB 亚克力预设已写入。
+Log.MicaInstalled=Mica For Everyone 已安装。
+Log.MicaHint=Mica：请在其窗口中把默认背景设为 Acrylic。
+Log.PowerToysInstalled=PowerToys 已安装。
+Log.WindhawkInstalled=Windhawk 已安装。
+Log.Started={0} v{1}
+Log.Selected=已选择：{0}
+Log.EarlierBackup=已存在更早的备份，它将被覆盖。如果想撤销上一次应用，请先点击“还原 Windows”。
+Log.CreatingRestorePoint=正在创建系统还原点……
+Log.RestorePointCreated=还原点已创建。
+Log.NoRestorePoint=未能创建还原点（{0}）。继续执行——仍会生成文件备份。
+Log.BackingUp=正在备份壁纸和当前设置……
+Log.WebView2Missing=未找到 WebView2 运行时；Seelen UI 需要它（winget install Microsoft.EdgeWebView2Runtime）。
+Log.ModuleFailed=“{0}”失败：{1}
+Log.ShortcutCreated=已创建桌面快捷方式：{0}
+Log.ShortcutSkipped=已跳过快捷方式：{0} 不存在。
+Log.ShortcutSkippedReason=已跳过快捷方式：{0}
+Log.RestartingExplorer=正在重启资源管理器以显示更改……
+Log.ExplorerRestarted=资源管理器已重启。
+Log.ExplorerFailed=无法自动重启资源管理器：{0}
+Log.FinishedAttention=已完成，但有 {0} 项需要注意。
+Log.AllDone=完成。欢迎来到 macOS。
+Log.Restoring=正在还原 Windows……
+Log.NoBackup=未找到备份——这台电脑没有用 macOSify 设置过，无需还原。
+Log.Uninstalling=正在卸载 {0}
+Log.UninstallSoftFailed=winget 无法移除 {0}——请在“设置 > 应用”中手动卸载。
+Log.UninstallFailed=卸载 {0} 失败：{1}
+Log.CleanupFailed=“{0}”的清理失败：{1}
+Log.ShortcutRemoved=桌面快捷方式已删除。
+Log.ShortcutRemoveFailed=无法删除快捷方式：{0}
+Log.ValueRestoreFailed=无法还原 {0}\{1}：{2}
+Log.RegistryRestored=注册表已还原：写回 {0} 个值，删除 {1} 个值。
+Log.RestoreComplete=还原完成。请注销或重启资源管理器，让任务栏恢复原状。
+Log.RevertKeptTranslucent=TranslucentTB 的设置不是 macOSify 创建的；保持原样。
+
+# -------------------------------------------------------------- update check
+Update.None=暂时还没有已发布的版本。
+Update.Available=有新版本 {0} 可用。
+Update.Current=您正在使用最新版本（{0}）。
+Update.Unreachable=无法检查更新：{0}
+
+# --------------------------------------------------------------- modules: text
+Module.core.Title=macOS Sonoma 外观
+Module.core.Detail=壁纸、深色模式、macOS 蓝色强调色、透明效果
+Module.taskbar.Title=任务栏与外壳
+Module.taskbar.Detail=图标居中，无小组件／聊天／任务视图，搜索显示为图标
+Module.seelen.Title=Dock 与菜单栏
+Module.seelen.Detail=Seelen UI：悬浮 Dock、顶栏、Spotlight 式启动器
+Module.translucenttb.Title=透明任务栏
+Module.translucenttb.Detail=TranslucentTB 配合磨砂亚克力预设
+Module.mica.Title=磨砂标题栏
+Module.mica.Detail=Mica For Everyone：为桌面应用提供亚克力背景
+Module.powertoys.Title=PowerToys（可选）
+Module.powertoys.Detail=FancyZones、Run（类似 Spotlight）、键盘重映射
+Module.windhawk.Title=Windhawk（可选）
+Module.windhawk.Detail=社区任务栏和开始菜单改造模块
+
+# ------------------------------------------------------------------ CLI text
+Cli.VersionLine={0} {1}
+Cli.Project=项目 : {0}
+Cli.License=许可证 : GPL-3.0-or-later
+Cli.NeedAdmin=需要管理员权限——正在请求授权……
+Cli.ElevationCancelled=提权已取消：{0}
+Cli.ElevationRefused=无法提权。请右键点击 Launch.cmd 并选择“以管理员身份运行”。
+Cli.PressEnter=按 Enter 键关闭
+
+# ------------------------------------------------------------------- errors
+Error.UnknownModule=未知模块“{0}”。可用模块：{1}
