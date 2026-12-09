@@ -114,9 +114,8 @@ jobs:
           foreach ($a in @('-NoElevate', '-KeepOpen', '-Language', '')) { $psi.ArgumentList.Add($a) }
           $psi.UseShellExecute = $false
           $p = [System.Diagnostics.Process]::Start($psi)
-          $shown = $p.WaitForInputIdle(20000)
-          Write-Host "input idle after $($shown)"
-
+          # No WaitForInputIdle: the window may be behind a UAC dialog, which
+          # never becomes "input idle". The marker exit is the signal.
           if (-not $p.WaitForExit(120000)) {
             $p.Kill()
             Write-Host "::error title=packaged script check::the window process never exited"

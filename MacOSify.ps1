@@ -2667,7 +2667,16 @@ public static extern int SendMessage(System.IntPtr hWnd, int Msg, int wParam, in
     if ($Version) {
         # A way for CI to prove the window can be built without a human closing
         # it. The marker 20 says "the view started and is complete"; a failure
-        # anywhere earlier exits with something else.
+        # anywhere earlier exits with something else. The short delay leaves the
+        # form on screen long enough to be seen, then closes it.
+        $closer = New-Object System.Windows.Forms.Timer
+        $closer.Interval = 2500
+        $closer.Add_Tick({
+            $closer.Stop()
+            if ($null -ne $script:GuiForm) { $script:GuiForm.Close() }
+        })
+        $form.Add_Shown({ $closer.Start() })
+        [void]$form.ShowDialog()
         $form.Dispose()
         exit 20
     }
