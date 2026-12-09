@@ -178,7 +178,7 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           gh release upload $tag "dist/macOSify-$env:VERSION-win64.zip" "dist/macOSify-$env:VERSION-win64.zip.sha256" --clobber
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: macOSify-exe
           path: |
