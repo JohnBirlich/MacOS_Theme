@@ -99,13 +99,23 @@ $script:ProjectUrl  = 'https://github.com/JohnBirlich/MacOS_Theme'
 $script:IssuesUrl   = 'https://github.com/JohnBirlich/MacOS_Theme/issues/new/choose'
 $script:ReleasesApi = 'https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest'
 
-# Where assets\ and lang\ live. Packaged with ps2exe, $PSScriptRoot points at the
-# temporary copy the wrapper unpacks itself into, so the folder holding
-# macOSify.exe wins there; from source the script's own folder is right.
-$script:ScriptRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Definition }
+# Where assets\ and lang\ live. Packaged with ps2exe, $PSScriptRoot is empty and
+# $MyInvocation.MyCommand.Definition is not a path at all - calling Split-Path on
+# it throws "Illegal characters in path" before anything else runs. The wrapper
+# provides $ScriptRoot, and the folder holding macOSify.exe is the one with the
+# assets next to it, so that wins.
+$script:ScriptRoot = ''
 if (Test-Path Variable:\MacOSify_Compiled) {
-    $exeDir = Split-Path -Parent ([System.Environment]::GetCommandLineArgs()[0])
-    if ($exeDir -and (Test-Path -LiteralPath $exeDir)) { $script:ScriptRoot = $exeDir }
+    try {
+        $exeDir = Split-Path -Parent ([System.Environment]::GetCommandLineArgs()[0])
+        if ($exeDir -and (Test-Path -LiteralPath $exeDir)) { $script:ScriptRoot = $exeDir }
+    } catch { }
+} elseif ($PSScriptRoot) {
+    $script:ScriptRoot = $PSScriptRoot
+} elseif (Test-Path Variable:\ScriptRoot) {
+    $script:ScriptRoot = $ScriptRoot
+} else {
+    try { $script:ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Definition } catch { }
 }
 if ($script:ScriptRoot -and (($script:ScriptRoot -match '[\"\u0000]'))) {
     $script:ScriptRoot = ''
@@ -2654,6 +2664,13 @@ public static extern int SendMessage(System.IntPtr hWnd, int Msg, int wParam, in
     })
 
     Write-Log (T 'Ui.Ready' -Value @($script:AppName, $script:AppVersion)) -Level Info
+    if ($Version) {
+        # A way for CI to prove the window can be built without a human closing
+        # it. The marker 20 says "the view started and is complete"; a failure
+        # anywhere earlier exits with something else.
+        $form.Dispose()
+        exit 20
+    }
     [void]$form.ShowDialog()
     $form.Dispose()
 }

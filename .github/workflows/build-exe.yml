@@ -95,39 +95,46 @@ jobs:
           # of a failed run is not always reachable, so the diagnosis is put in
           # an annotation as well as in the console.
           $expected = (Select-String -Path MacOSify.ps1 -Pattern "^\`$script:AppVersion *= *'([^']*)'").Matches[0].Groups[1].Value
-          $psi = New-Object System.Diagnostics.ProcessStartInfo
-          $psi.FileName = (Resolve-Path .\dist\macOSify-console.exe).Path
-          $psi.ArgumentList.Add('-Version')
-          $psi.UseShellExecute = $false
-          $psi.RedirectStandardOutput = $true
-          $psi.RedirectStandardError = $true
-          $p = [System.Diagnostics.Process]::Start($psi)
-          $stdout = $p.StandardOutput.ReadToEnd()
-          $stderr = $p.StandardError.ReadToEnd()
-          $p.WaitForExit()
-          Write-Host "exit code: $($p.ExitCode)"
-          Write-Host "--- stdout ---"
-          Write-Host $stdout
-          Write-Host "--- stderr ---"
-          Write-Host $stderr
 
-          $problems = @()
-          if ($p.ExitCode -ne 0) { $problems += "-Version exited $($p.ExitCode)" }
-          if (-not ($stdout -match [regex]::Escape($expected))) { $problems += "the output does not mention version $expected" }
-          if ($problems.Count -gt 0) {
-            $detail = ($problems -join '; ') + ' | stdout=' + ($stdout -replace '\s+', ' ') + ' | stderr=' + ($stderr -replace '\s+', ' ')
-            if ($detail.Length -gt 900) { $detail = $detail.Substring(0, 900) }
-            Write-Host "::error title=packaged script check::$detail"
-            throw ($problems -join '; ')
+          # 1. The exe really carries this script, not a stub: -extract is the
+          #    wrapper's own decompile switch, and the text inside is the test.
+          & .\dist\macOSify-console.exe -extract:dist\extracted.ps1 | Out-Null
+          if (-not (Test-Path dist\extracted.ps1)) { throw '-extract produced nothing' }
+          $extracted = Get-Content dist\extracted.ps1 -Raw
+          if ($extracted -notmatch [regex]::Escape("`$script:AppVersion  = '$expected'")) {
+            Write-Host "::error title=packaged script check::the exe does not contain the current script"
+            throw 'the exe does not contain the current script'
           }
-          Write-Host "the packaged script reports $expected"
+          Write-Host "the exe contains the $expected script"
+
+          # 2. The window: no console window, so no stdout - exit code only.
+          #    ArgumentList keeps the empty argument of a $null Language default.
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = (Resolve-Path .\dist\macOSify.exe).Path
+          foreach ($a in @('-NoElevate', '-KeepOpen', '-Language', '')) { $psi.ArgumentList.Add($a) }
+          $psi.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($psi)
+          $shown = $p.WaitForInputIdle(20000)
+          Write-Host "input idle after $($shown)"
+
+          if (-not $p.WaitForExit(120000)) {
+            $p.Kill()
+            Write-Host "::error title=packaged script check::the window process never exited"
+            throw 'the window process never exited'
+          }
+          Write-Host "exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 20) {
+            Write-Host "::error title=packaged script check::the view started but exited $($p.ExitCode) instead of 20"
+            throw "the view exited $($p.ExitCode), expected the view-only marker 20"
+          }
+          Write-Host "the packaged script reached the window with version $expected"
 
       - name: Prove the window really opens
         shell: pwsh
         run: |
-          # -Version only proves the engine starts. Start the real window, let it
-          # live past the update-check timer, then close it: if the form cannot
-          # be built, this fails here and not on a user's machine.
+          # The previous step proves the script inside the exe runs to the end of
+          # the view. This one proves a window actually appears: the process must
+          # own a main window handle, with the title we set.
           $psi = New-Object System.Diagnostics.ProcessStartInfo
           $psi.FileName = (Resolve-Path .\dist\macOSify.exe).Path
           $psi.ArgumentList.Add('-NoElevate')
