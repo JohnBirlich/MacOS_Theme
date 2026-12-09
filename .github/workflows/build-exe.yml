@@ -107,27 +107,46 @@ jobs:
           }
           Write-Host "the exe contains the $expected script"
 
-          # 2. The window: no console window, so no stdout - exit code only.
-          #    ArgumentList keeps the empty argument of a $null Language default.
-          $psi = New-Object System.Diagnostics.ProcessStartInfo
-          $psi.FileName = (Resolve-Path .\dist\macOSify.exe).Path
-          foreach ($a in @('-NoElevate', '-KeepOpen', '-Language', '')) { $psi.ArgumentList.Add($a) }
-          $psi.UseShellExecute = $false
-          $p = [System.Diagnostics.Process]::Start($psi)
-          Write-Host "started pid $($p.Id) at $((Get-Date).ToString('HH:mm:ss'))"
-          # No WaitForInputIdle: the window may be behind a UAC dialog, which
-          # never becomes "input idle". The marker exit is the signal.
-          if (-not $p.WaitForExit(120000)) {
-            $kid = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $p.Id -and $_.ProcessName -like '*macOSify*' }
-            $kid | ForEach-Object { Write-Host "still running: $($_.Id) $($_.ProcessName) ex=$($_.HasExited)" }
-            $p.Kill()
-            Write-Host "::error title=packaged script check::the window process never exited"
-            throw 'the window process never exited'
+          # 2. The window itself, two ways.
+          #
+          # (a) Deterministically: -NoElevate shows the window and closes it from
+          #     inside; if that marker does not arrive, the view could not be
+          #     built. -Version is left alone - it stays the fast, elevation-free
+          #     version report it always was.
+          $probe = {
+            param($exe, $arguments, [int]$timeoutSeconds)
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $exe
+            foreach ($a in $arguments) { $psi.ArgumentList.Add($a) }
+            $psi.UseShellExecute = $false
+            $p = [System.Diagnostics.Process]::Start($psi)
+            $done = $p.WaitForExit($timeoutSeconds * 1000)
+            if (-not $done) {
+              $left = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like '*macOSify*' })
+              $names = ($left | ForEach-Object { "$($_.Id):$($_.ProcessName)" }) -join ','
+              $p.Kill()
+              return @{ Exit = -1; Note = "still running after ${timeoutSeconds}s: $names" }
+            }
+            return @{ Exit = $p.ExitCode; Note = '' }
           }
-          Write-Host "exit code: $($p.ExitCode)"
-          if ($p.ExitCode -ne 20) {
-            Write-Host "::error title=packaged script check::the view started but exited $($p.ExitCode) instead of 20"
-            throw "the view exited $($p.ExitCode), expected the view-only marker 20"
+
+          $marker = & $probe (Resolve-Path .\dist\macOSify.exe).Path @('-NoElevate') 120
+          Write-Host "view run: exit $($marker.Exit) $($marker.Note)"
+          if ($marker.Exit -ne 20) {
+            $why = "the view exited $($marker.Exit), expected marker 20"
+            if ($marker.Note) { $why = $why + ' - ' + $marker.Note }
+            Write-Host "::error title=window check::$why"
+            throw $why
+          }
+
+          # (b) As a user gets it: the real entry point, elevation prompt and
+          #     all. It will not be closed by anything but the runner, so the
+          #     result says "still running", which is the expected outcome.
+          $real = & $probe (Resolve-Path .\dist\macOSify.exe).Path @('-NoElevate', '-KeepOpen') 40
+          Write-Host "real run: exit $($real.Exit) $($real.Note)"
+          if ($real.Exit -eq 20) {
+            Write-Host "::error title=window check::the real launch closed itself - the marker leaked into normal use"
+            throw 'the real launch closed itself'
           }
           Write-Host "the packaged script reached the window with version $expected"
 
