@@ -107,10 +107,13 @@ jobs:
           }
           Write-Host "the exe contains the $expected script"
 
-          # 2. The window itself: the app builds a real window, takes it down,
-          #    and says so in words. Output is read asynchronously - ReadToEnd
-          #    before WaitForExit blocks forever if the window never closes, and
-          #    a CI step that hangs teaches nobody anything.
+          # 2. The window itself: the app builds a real window, takes it down and
+          #    writes what happened to %TEMP%\macosify-selftest.log. The file is
+          #    the evidence - a packaged exe has no console to read, and a CI step
+          #    that hangs waiting for one teaches nobody anything.
+          $report = Join-Path ([System.IO.Path]::GetTempPath()) 'macosify-selftest.log'
+          if (Test-Path $report) { Remove-Item $report -Force }
+
           $psi = New-Object System.Diagnostics.ProcessStartInfo
           $psi.FileName = (Resolve-Path .\dist\macOSify.exe).Path
           foreach ($a in @('-SelfTest')) { $psi.ArgumentList.Add($a) }
@@ -122,25 +125,24 @@ jobs:
           $errTask = $p.StandardError.ReadToEndAsync()
 
           $finished = $p.WaitForExit(150000)
-          if ($finished) {
-            $out = $outTask.Result
-            $err = $errTask.Result
-          } else {
-            $out = if ($outTask.Wait(5000)) { $outTask.Result } else { '' }
-            $p.Kill()
-            $out = $out + ' (killed after 150s)'
-            $err = ''
-          }
-          Write-Host '--- self-test output ---'
-          Write-Host $out
-          if ($err) { Write-Host '--- self-test stderr ---'; Write-Host $err }
+          $out = if ($outTask.Wait(5000)) { $outTask.Result } else { '' }
+          $err = if ($errTask.Wait(5000)) { $errTask.Result } else { '' }
+          if (-not $finished) { $p.Kill() }
+
+          $reportText = if (Test-Path $report) { Get-Content $report -Raw } else { '' }
+          Write-Host '--- self-test report ---'
+          Write-Host $reportText
+          Write-Host "--- exit: $(if ($finished) { $p.ExitCode } else { 'timed out' }) ---"
+          if ($out) { Write-Host "--- stdout ---"; Write-Host $out }
+          if ($err) { Write-Host "--- stderr ---"; Write-Host $err }
 
           $problems = @()
           if (-not $finished) { $problems += 'the self-test never finished' }
           elseif ($p.ExitCode -ne 0) { $problems += "the self-test exited $($p.ExitCode)" }
-          if (-not ($out -match 'ok window shown and closed')) { $problems += 'the window was not shown' }
+          if (-not $reportText) { $problems += 'no self-test report was written' }
+          elseif (-not ($reportText -match 'ok window shown and closed')) { $problems += 'the window was not shown' }
           if ($problems.Count -gt 0) {
-            $detail = ($problems -join '; ') + ' | out: ' + (($out + ' ' + $err) -replace '\s+', ' ')
+            $detail = ($problems -join '; ') + ' | report: ' + (($reportText + ' ' + $out + ' ' + $err) -replace '\s+', ' ')
             if ($detail.Length -gt 900) { $detail = $detail.Substring(0, 900) }
             Write-Host "::error title=window check::$detail"
             throw ($problems -join '; ')

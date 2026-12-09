@@ -2711,20 +2711,31 @@ function Show-Gui {
 
 function Invoke-SelfTest {
     <#
-        Build the whole window and take it down again, printing what happened.
+        Build the whole window and take it down again, reporting what happened.
 
-        This is how CI - and a user with a problem - can tell "the app runs"
-        from "the app draws". It never changes the machine: nothing is applied,
-        no elevation is requested.
+        This is how CI - and a user with a problem - can tell "the app runs" from
+        "the app draws". It never changes the machine: nothing is applied and no
+        elevation is requested. Every line goes to the console and to a file, so
+        a packaged exe with no console still leaves evidence behind.
     #>
-    Write-Host "macOSify $script:AppVersion self-test"
-    Write-Host "root: $script:ScriptRoot"
+    $logFile = Join-Path ([System.IO.Path]::GetTempPath()) 'macosify-selftest.log'
+    try { Set-Content -LiteralPath $logFile -Value '' -Encoding UTF8 -ErrorAction SilentlyContinue } catch { }
+    $say = {
+        param($Text)
+        Write-Host $Text
+        try { Add-Content -LiteralPath $logFile -Value $Text -Encoding UTF8 -ErrorAction SilentlyContinue } catch { }
+    }
+
+    & $say ("macOSify $script:AppVersion self-test")
+    & $say ("root: $script:ScriptRoot")
+    & $say ("compiled: " + (Test-Path Variable:\MacOSify_Compiled))
+
     try {
         Add-Type -AssemblyName System.Windows.Forms
         Add-Type -AssemblyName System.Drawing
-        Write-Host 'ok WinForms'
+        & $say 'ok WinForms'
     } catch {
-        Write-Host "FAIL WinForms: $($_.Exception.Message)"
+        & $say "FAIL WinForms: $($_.Exception.Message)"
         return 2
     }
 
@@ -2736,9 +2747,9 @@ function Invoke-SelfTest {
         $form.StartPosition = 'CenterScreen'
         $form.ShowInTaskbar = $false
         $form.Opacity = 0.01
-        Write-Host 'ok form'
+        & $say 'ok form'
     } catch {
-        Write-Host "FAIL form: $($_.Exception.Message)"
+        & $say "FAIL form: $($_.Exception.Message)"
         return 3
     }
 
@@ -2752,10 +2763,10 @@ function Invoke-SelfTest {
         $form.Add_Shown({ $timer.Start() })
         $script:SelfTestForm = $form
         [void]$form.ShowDialog()
-        Write-Host 'ok window shown and closed'
+        & $say 'ok window shown and closed'
         return 0
     } catch {
-        Write-Host "FAIL ShowDialog: $($_.Exception.Message)"
+        & $say "FAIL ShowDialog: $($_.Exception.Message)"
         return 4
     } finally {
         $script:SelfTestForm = $null
