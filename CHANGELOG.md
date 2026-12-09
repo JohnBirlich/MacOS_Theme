@@ -34,6 +34,10 @@ writing that check - two from the review, one that the review did not see.
   pipefail`. A variable read before it is assigned, or a line bash cannot parse,
   fails the suite. Deleting the `VER=` line from §7, as the review suggested,
   now fails it; so does re-indenting the heredoc.
+- Windows runners have no bash, so there the same blocks are checked statically
+  (`NAME=` before first use, no space before `=`) and the suite prints which of
+  the two it did. The CI run for this release caught that: the first version of
+  the check simply failed on `windows-latest`.
 - Also new: the heredoc's last line must be a bare delimiter, and the required
   check in the ruleset JSON must be `ci-required`.
 

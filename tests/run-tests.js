@@ -34,6 +34,13 @@ function check(name, fn) {
   }
 }
 
+// Some checks need a POSIX shell. Windows runners have no bash, and skipping
+// them silently would be exactly the kind of quiet gap this project is trying
+// to stop shipping - so each one says how far it got.
+function note(message) {
+  process.stdout.write(`       note ${message}\n`);
+}
+
 function assert(condition, message) {
   if (!condition) throw new Error(message || 'assertion failed');
 }
@@ -1082,22 +1089,42 @@ check('no documentation command hardcodes a stale version', () => {
 check('every bash block in PUSH.md runs on its own and sets what it uses', () => {
   // The v1.3.3 review found VER used without being set; 1.3.5 fixed that by eye,
   // which is how the same thing comes back. So the blocks are executed here,
-  // against stub git/gh/zip/sha256sum/node, under `set -eu -o pipefail`: a
-  // variable read before it is assigned, or a command the shell cannot parse,
-  // fails the suite instead of a reader's terminal.
+  // against stub git/gh/zip/sha256sum/node/gpg, under `set -eu -o pipefail`: a
+  // variable read before it is assigned, or a line the shell cannot parse, fails
+  // the suite instead of a reader's terminal.
+  //
+  // Windows runners have no bash. There the same blocks are checked statically
+  // instead, and the difference is printed rather than hidden.
   const docs = fs.readFileSync(path.join(ROOT, 'PUSH.md'), 'utf8');
   const blocks = (docs.match(/```bash\n([\s\S]*?)```/g) || [])
     .map((b) => b.replace(/^```bash\n/, '').replace(/```$/, ''));
+  assert(blocks.length >= 6, `expected the publishing blocks, found ${blocks.length}`);
+
+  const haveBash = spawnSync('bash', ['--version'], { encoding: 'utf8' }).status === 0;
+  if (!haveBash) {
+    note('no bash on this machine - checking the blocks statically instead');
+    for (const body of blocks) {
+      const firstLine = body.trim().split('\n')[0];
+      for (const name of ['git', 'gh', 'zip', 'sha256sum', 'node', 'gpg', 'sed', 'cat']) {
+        assert(!new RegExp(`\\b${name} =\\b`).test(body), `space before = sets no variable (${firstLine})`);
+      }
+      const declared = new Set([...body.matchAll(/\b([A-Z][A-Z0-9_]*)=/g)].map((m) => m[1]));
+      for (const used of [...body.matchAll(/\$\{?([A-Z][A-Z0-9_]*)\}?/g)].map((m) => m[1])) {
+        // $GITHUB_ENV and friends come from the runner, not from the block
+        if (/^GITHUB_|^HOME$|^PATH$/.test(used)) { continue; }
+        assert(declared.has(used), `$${used} is read but never set in the same block (${firstLine})`);
+      }
+    }
+    return;
+  }
 
   const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'macosify-bash-'));
   // node is stubbed too: one block says "run the suite", and letting it really
   // run it would make this check recurse into itself. gpg is stubbed because a
   // machine that publishes releases may well have no GnuPG on it at all.
   const stubs = ['git', 'gh', 'zip', 'sha256sum', 'node', 'gpg'];
-  // A block must stand alone: nothing may rely on an earlier block having run,
-  // which is exactly how `$VER` broke in §7. The second run happens in a bare
-  // directory that holds only the script, so a block that needs the rest of the
-  // repo (or an earlier block's leftovers) fails there.
+  // A block must stand alone: nothing may rely on an earlier block having run.
+  // The second run happens in a bare directory that holds only the script.
   const alone = fs.mkdtempSync(path.join(os.tmpdir(), 'macosify-alone-'));
   fs.copyFileSync(path.join(ROOT, 'MacOSify.ps1'), path.join(alone, 'MacOSify.ps1'));
   const env = { PATH: stubDir + ':' + process.env.PATH, HOME: stubDir, TMPDIR: stubDir };
@@ -1122,7 +1149,6 @@ check('every bash block in PUSH.md runs on its own and sets what it uses', () =>
       assertEqual(run2.status, 0, `a block needs an earlier block (${firstLine}): ${run2.stderr.trim()}`);
       assertEqual(run2.stdout, run1.stdout, `a block behaves differently outside the repo root (${firstLine})`);
     }
-    assert(blocks.length >= 6, `expected the publishing blocks, found ${blocks.length}`);
   } finally {
     fs.rmSync(stubDir, { recursive: true, force: true });
     fs.rmSync(alone, { recursive: true, force: true });
