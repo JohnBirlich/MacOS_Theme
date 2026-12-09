@@ -74,7 +74,7 @@ the point is that a restore now does what the README always claimed.
   of checks executed, and it is now printed next to the number of `check()`
   blocks in the file, so the two can be compared.
 
-## [1.2.0] - 2026-12-08
+## [1.2.0] - 2026-12-09
 
 ### Added
 
