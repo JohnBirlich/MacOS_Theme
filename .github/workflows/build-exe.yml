@@ -39,61 +39,86 @@ jobs:
           $version = (Select-String -Path MacOSify.ps1 -Pattern "^\`$script:AppVersion *= *'([^']*)'").Matches[0].Groups[1].Value
           Write-Host "packaging version $version"
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          # -NoConsole: the app is a window, not a console program.
-          # -x64: every Windows 10/11 that runs this is 64-bit.
-          # The icon is what Explorer shows; it comes from the same .ico the
-          # window loads at runtime.
-          Invoke-PS2Exe -InputFile MacOSify.ps1 `
-            -OutputFile dist/macOSify.exe `
-            -IconFile assets/macosify.ico `
-            -Title 'macOSify' `
-            -Description 'Give Windows 10 and 11 a macOS look - and take it back off again' `
-            -Company 'macOSify' `
-            -Product 'macOSify' `
-            -Version $version `
-            -Copyright 'GPL-3.0-or-later' `
-            -NoConsole `
-            -x64 `
-            -RequireAdmin
-          if (-not (Test-Path dist/macOSify.exe)) { throw 'the compiler produced no exe' }
-          $exe = Get-Item dist/macOSify.exe
-          if ($exe.Length -lt 20000) { throw "the exe is only $($exe.Length) bytes - packaging failed" }
-          Write-Host "built $($exe.Length) bytes"
 
-      - name: Prove the exe runs and reports its version
+          $common = @{
+            InputFile  = 'MacOSify.ps1'
+            IconFile   = 'assets/macosify.ico'
+            Title      = 'macOSify'
+            Description = 'Give Windows 10 and 11 a macOS look - and take it back off again'
+            Company    = 'macOSify'
+            Product    = 'macOSify'
+            Version    = $version
+            Copyright  = 'GPL-3.0-or-later'
+            x64        = $true
+          }
+
+          # The shipped app: GUI subsystem, so no console window flashes next to
+          # the window. Elevation is not forced by the manifest - the app raises
+          # it itself, exactly as the tested script path does.
+          Invoke-PS2Exe @common -OutputFile 'dist/macOSify.exe' -NoConsole
+
+          # A console twin of the same script, used only to prove in CI that the
+          # packaged script starts and can answer -Version. A GUI-subsystem exe
+          # has no stdout, so the shipped exe cannot be asked that question.
+          Invoke-PS2Exe @common -OutputFile 'dist/macOSify-console.exe'
+
+          foreach ($f in @('dist/macOSify.exe', 'dist/macOSify-console.exe')) {
+            if (-not (Test-Path $f)) { throw "$f was not produced" }
+            $len = (Get-Item $f).Length
+            if ($len -lt 20000) { throw "$f is only $len bytes - packaging failed" }
+            Write-Host "$f  $len bytes"
+          }
+
+      - name: Prove the shipped exe is a GUI program with our icon
         shell: pwsh
         run: |
-          # A compiler that silently produces a stub is worse than none. -Version
-          # is the cheapest thing that proves the script inside the exe starts.
-          $out = & .\dist\macOSify.exe -Version
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path dist\macOSify.exe).Path
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+
+          # PE header: e_lfanew at 0x3C, Subsystem at optional-header + 0x44.
+          $pe = [System.BitConverter]::ToInt32($bytes, 0x3C)
+          if ([System.Text.Encoding]::ASCII.GetString($bytes, $pe, 4) -ne "PE`0`0") { throw 'not a PE file' }
+          $subsystem = [System.BitConverter]::ToUInt16($bytes, $pe + 0x5C)
+          Write-Host "PE subsystem: $subsystem (2 = Windows GUI, 3 = console)"
+          if ($subsystem -ne 2) { throw "the shipped exe is not a GUI program (subsystem $subsystem)" }
+
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
+          if ($null -eq $icon) { throw 'the exe carries no icon resource' }
+          Write-Host "icon resource: $($icon.Width)x$($icon.Height)"
+
+      - name: Prove the packaged script runs and reports its version
+        shell: pwsh
+        run: |
+          # From the console twin: a compiler that silently produces a stub is
+          # worse than none, and this is the cheapest proof the script inside
+          # actually starts.
+          $out = & .\dist\macOSify-console.exe -Version
           $code = $LASTEXITCODE
           Write-Host $out
           if ($code -ne 0) { throw "-Version exited $code" }
           $version = (Select-String -Path MacOSify.ps1 -Pattern "^\`$script:AppVersion *= *'([^']*)'").Matches[0].Groups[1].Value
-          if (-not ($out -match [regex]::Escape($version))) { throw "the exe did not report version $version" }
+          if (-not ($out -match [regex]::Escape($version))) { throw "the packaged script did not report version $version" }
 
       - name: Prove the window really opens
         shell: pwsh
         run: |
-          # -Version only proves the engine starts. Start the window without
-          # showing it for longer than the update-check timer would need, then
-          # close it: if the form cannot be built, this fails here and not on a
-          # user's machine.
+          # -Version only proves the engine starts. Start the real window, let it
+          # live past the update-check timer, then close it: if the form cannot
+          # be built, this fails here and not on a user's machine.
           $psi = New-Object System.Diagnostics.ProcessStartInfo
-          $psi.FileName = (Resolve-Path .\dist\macOSify.exe)
+          $psi.FileName = (Resolve-Path .\dist\macOSify.exe).Path
           $psi.ArgumentList.Add('-NoElevate')
           $psi.UseShellExecute = $false
-          $psi.RedirectStandardError = $true
           $p = [System.Diagnostics.Process]::Start($psi)
-          Start-Sleep -Seconds 6
-          if ($p.HasExited) {
-            $err = $p.StandardError.ReadToEnd()
-            throw "the window process exited on its own (code $($p.ExitCode)): $err"
-          }
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { throw "the window process exited on its own (code $($p.ExitCode))" }
+          if ($p.MainWindowHandle -eq [IntPtr]::Zero) { throw 'the process runs but shows no window' }
+          Write-Host "window title: $($p.MainWindowTitle)"
           $p.CloseMainWindow() | Out-Null
-          Start-Sleep -Seconds 1
+          Start-Sleep -Seconds 2
           if (-not $p.HasExited) { $p.Kill() }
-          Write-Host 'the window stayed open'
 
       - name: Build the release bundle
         shell: pwsh
