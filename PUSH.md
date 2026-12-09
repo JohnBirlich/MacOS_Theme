@@ -68,7 +68,7 @@ git branch -M main
 git push -u origin main
 ```
 
-## 5. Publish the release
+## 5. Publish the release (done for v1.2.0 - keep for the next one)
 
 The app checks `https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest`
 and compares `tag_name` with its own version (`1.0.0`). Until a release exists
