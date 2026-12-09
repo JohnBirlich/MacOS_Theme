@@ -94,7 +94,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:AppName     = 'macOSify'
-$script:AppVersion  = '1.3.7'
+$script:AppVersion  = '1.4.0'
 $script:ProjectUrl  = 'https://github.com/JohnBirlich/MacOS_Theme'
 $script:IssuesUrl   = 'https://github.com/JohnBirlich/MacOS_Theme/issues/new/choose'
 $script:ReleasesApi = 'https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest'
@@ -2013,10 +2013,117 @@ function Get-UpdateStatus {
 # GUI
 # ---------------------------------------------------------------------------
 
-function Show-Gui {
+function New-RoundedRegion {
     <#
-        WinForms is loaded here, not at the top of the file, so -Version and
-        -Restore work on machines without the desktop assemblies.
+        A Region with rounded corners - for the frameless window and the pill
+        buttons. Radius 0 gives a plain rectangle.
+    #>
+    param(
+        [int]$Width,
+        [int]$Height,
+        [int]$Radius
+    )
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    if ($Radius -le 0) {
+        $path.AddRectangle((New-Object System.Drawing.Rectangle(0, 0, $Width, $Height)))
+    } else {
+        $d = $Radius * 2
+        $path.AddArc(0, 0, $d, $d, 180, 90)
+        $path.AddArc(($Width - $d - 1), 0, $d, $d, 270, 90)
+        $path.AddArc(($Width - $d - 1), ($Height - $d - 1), $d, $d, 0, 90)
+        $path.AddArc(0, ($Height - $d - 1), $d, $d, 90, 90)
+        $path.CloseFigure()
+    }
+    return (New-Object System.Drawing.Region($path))
+}
+
+function Update-SwitchSkin {
+    <#
+        Paint one macOS toggle: a pill track and a white knob. The state is not
+        kept on the control - Tag carries the identifier, and the state lives in
+        $script:GuiSelection - so one place decides what "on" means.
+    #>
+    param($Panel, [bool]$On)
+    $w = $Panel.Width
+    $h = $Panel.Height
+    $g = $Panel.CreateGraphics()
+    try {
+        $g.SmoothingMode = 'AntiAlias'
+        $g.Clear($Panel.Parent.BackColor)
+        $track = if ($On) { $script:GuiAccent } else { $script:GuiStroke }
+        $fill = New-Object System.Drawing.SolidBrush($track)
+        $pill = New-Object System.Drawing.Drawing2D.GraphicsPath
+        try {
+            $d = $h - 1
+            $pill.AddArc(0, 0, $d, $d, 90, 180)
+            $pill.AddArc(($w - $d - 1), 0, $d, $d, 270, 180)
+            $pill.CloseFigure()
+            $g.FillPath($fill, $pill)
+        } finally {
+            $pill.Dispose()
+            $fill.Dispose()
+        }
+        $knob = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+        try {
+            if ($On) {
+                $g.FillEllipse($knob, ($w - $h + 2), 2, ($h - 4), ($h - 4))
+            } else {
+                $g.FillEllipse($knob, 2, 2, ($h - 4), ($h - 4))
+            }
+        } finally {
+            $knob.Dispose()
+        }
+    } finally {
+        $g.Dispose()
+    }
+}
+
+function Get-SwitchState {
+    param([string]$Id)
+    if ($Id -eq 'shortcut') { return [bool]$script:GuiShortcut }
+    if ($script:GuiSelection.ContainsKey($Id)) { return [bool]$script:GuiSelection[$Id] }
+    return $true
+}
+
+function New-Switch {
+    <#
+        The macOS toggle. Tag carries the identifier; the state is looked up, so
+        a switch and the list it edits cannot disagree.
+    #>
+    param(
+        [int]$X,
+        [int]$Y,
+        [string]$Id
+    )
+    $panel = New-Object System.Windows.Forms.Panel
+    $panel.Location = New-Object System.Drawing.Point($X, $Y)
+    $panel.Size = New-Object System.Drawing.Size(40, 24)
+    $panel.BackColor = [System.Drawing.Color]::Transparent
+    $panel.Tag = $Id
+    $panel.Cursor = 'Hand'
+    $panel.Add_Paint({
+        param($s, $e)
+        Update-SwitchSkin -Panel $s -On (Get-SwitchState ([string]$s.Tag))
+    })
+    $panel.Add_Click({
+        param($s, $e)
+        $id = [string]$s.Tag
+        if ($id -ne 'shortcut') {
+            $script:GuiSelection[$id] = -not (Get-SwitchState $id)
+        } else {
+            $script:GuiShortcut = -not $script:GuiShortcut
+        }
+        $s.Invalidate()
+        $s.Update()
+        if ($null -ne $script:OnSwitchChanged) { & $script:OnSwitchChanged $id }
+    })
+    return $panel
+}
+
+function Show-GuiWindow {
+    <#
+        One window. Kept separate from Show-Gui so a language switch can close it
+        and build a new one, instead of relabelling forty controls in place.
     #>
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -2031,168 +2138,271 @@ public static extern bool SetProcessDPIAware();
         [void][macOSify.Dpi]::SetProcessDPIAware()
     } catch { }
 
+    try {
+        if (-not ('macOSify.Win' -as [type])) {
+            Add-Type -Namespace macOSify -Name Win -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool ReleaseCapture();
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern int SendMessage(System.IntPtr hWnd, int Msg, int wParam, int lParam);
+'@
+        }
+    } catch { }
+
     [System.Windows.Forms.Application]::EnableVisualStyles()
 
-    $W = 620
+    $W = 980
+    $H = 640
+    $sidebarW = 280
+
     $bg      = [System.Drawing.Color]::FromArgb(28, 28, 30)
-    $panel   = [System.Drawing.Color]::FromArgb(38, 38, 41)
+    $side    = [System.Drawing.Color]::FromArgb(35, 35, 38)
+    $card    = [System.Drawing.Color]::FromArgb(42, 42, 45)
     $stroke  = [System.Drawing.Color]::FromArgb(58, 58, 62)
-    $fg      = [System.Drawing.Color]::FromArgb(240, 240, 245)
-    $muted   = [System.Drawing.Color]::FromArgb(155, 155, 165)
+    $fg      = [System.Drawing.Color]::FromArgb(242, 242, 247)
+    $muted   = [System.Drawing.Color]::FromArgb(152, 152, 159)
     $accent  = [System.Drawing.Color]::FromArgb(10, 132, 255)
     $green   = [System.Drawing.Color]::FromArgb(39, 201, 63)
     $amber   = [System.Drawing.Color]::FromArgb(255, 189, 46)
     $red     = [System.Drawing.Color]::FromArgb(255, 95, 86)
+    $hover   = [System.Drawing.Color]::FromArgb(46, 46, 50)
+    $picked  = [System.Drawing.Color]::FromArgb(56, 56, 61)
+
+    $script:GuiAccent = $accent
+    $script:GuiStroke = $stroke
+    $script:GuiSide = $side
+    $script:GuiHover = $hover
+    $script:GuiPicked = $picked
 
     $fontUi    = New-Object System.Drawing.Font('Segoe UI', 9.5)
-    $fontBig   = New-Object System.Drawing.Font('Segoe UI Semibold', 15)
+    $fontBig   = New-Object System.Drawing.Font('Segoe UI Semibold', 19)
     $fontSmall = New-Object System.Drawing.Font('Segoe UI', 8.5)
     $fontTitle = New-Object System.Drawing.Font('Segoe UI Semibold', 10)
     $fontMono  = New-Object System.Drawing.Font('Consolas', 8.5)
 
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = "$script:AppName v$script:AppVersion"
-    $form.ClientSize = New-Object System.Drawing.Size($W, 884)
+    $form.Text = "$script:AppName $script:AppVersion"
+    $form.ClientSize = New-Object System.Drawing.Size($W, $H)
     $form.StartPosition = 'CenterScreen'
     $form.BackColor = $bg
     $form.ForeColor = $fg
     $form.Font = $fontUi
-    $form.FormBorderStyle = 'FixedSingle'
+    $form.FormBorderStyle = 'None'
     $form.MaximizeBox = $false
     $form.AutoScaleMode = 'None'
+    $form.Region = New-RoundedRegion -Width $W -Height $H -Radius 14
 
-    # ---- header ----------------------------------------------------------
-    $header = New-Object System.Windows.Forms.Panel
-    $header.Location = New-Object System.Drawing.Point(0, 0)
-    $header.Size = New-Object System.Drawing.Size($W, 96)
-    $header.BackColor = $panel
-    $form.Controls.Add($header)
+    $appIcon = $null
+    $iconPath = Join-Path $script:ScriptRoot 'assets\macosify.ico'
+    if (Test-Path -LiteralPath $iconPath) {
+        try {
+            $appIcon = New-Object System.Drawing.Icon($iconPath, 64, 64)
+            $form.Icon = $appIcon
+        } catch { }
+    }
 
-    $trafficColors = @($red, $amber, $green)
+    # ---- sidebar ---------------------------------------------------------
+    $left = New-Object System.Windows.Forms.Panel
+    $left.Location = New-Object System.Drawing.Point(0, 0)
+    $left.Size = New-Object System.Drawing.Size($sidebarW, $H)
+    $left.BackColor = $side
+    $form.Controls.Add($left)
+
+    $traffic = @($red, $amber, $green)
+    $trafficTips = @('Close', 'Minimize', 'Zoom')
     for ($i = 0; $i -lt 3; $i++) {
         $dot = New-Object System.Windows.Forms.Panel
-        $dot.Location = New-Object System.Drawing.Point((20 + 20 * $i), 18)
+        $dot.Location = New-Object System.Drawing.Point((18 + 20 * $i), 16)
         $dot.Size = New-Object System.Drawing.Size(12, 12)
-        $dot.BackColor = $trafficColors[$i]
-        $header.Controls.Add($dot)
+        $dot.BackColor = $traffic[$i]
+        $dot.Cursor = 'Hand'
+        $dot.Region = New-RoundedRegion -Width 12 -Height 12 -Radius 6
+        $dot.Tag = $trafficTips[$i]
+        $dot.Add_Click({
+            param($s, $e)
+            if ($s.Tag -eq 'Close') { $s.FindForm().Close() }
+            if ($s.Tag -eq 'Minimize') { $s.FindForm().WindowState = 'Minimized' }
+        })
+        $left.Controls.Add($dot)
     }
 
-    $lblTitle = New-Object System.Windows.Forms.Label
-    $lblTitle.Text = $script:AppName
-    $lblTitle.Font = $fontBig
-    $lblTitle.ForeColor = $fg
-    $lblTitle.AutoSize = $true
-    $lblTitle.Location = New-Object System.Drawing.Point(18, 38)
-    $header.Controls.Add($lblTitle)
+    $picIcon = New-Object System.Windows.Forms.PictureBox
+    $picIcon.Location = New-Object System.Drawing.Point(20, 56)
+    $picIcon.Size = New-Object System.Drawing.Size(56, 56)
+    $picIcon.SizeMode = 'Zoom'
+    $picIcon.BackColor = [System.Drawing.Color]::Transparent
+    if ($null -ne $appIcon) {
+        $picIcon.Image = (New-Object System.Drawing.Icon($iconPath, 64, 64)).ToBitmap()
+    }
+    $left.Controls.Add($picIcon)
 
-    $lblSub = New-Object System.Windows.Forms.Label
-    $lblSub.Text = (T 'Ui.Subtitle')
-    $lblSub.Font = $fontSmall
-    $lblSub.ForeColor = $muted
-    $lblSub.AutoSize = $true
-    $lblSub.Location = New-Object System.Drawing.Point(21, 68)
-    $header.Controls.Add($lblSub)
+    $lblApp = New-Object System.Windows.Forms.Label
+    $lblApp.Text = $script:AppName
+    $lblApp.Font = $fontTitle
+    $lblApp.ForeColor = $fg
+    $lblApp.AutoSize = $true
+    $lblApp.BackColor = [System.Drawing.Color]::Transparent
+    $lblApp.Location = New-Object System.Drawing.Point(86, 64)
+    $left.Controls.Add($lblApp)
 
-    $linkVersion = New-Object System.Windows.Forms.LinkLabel
-    $linkVersion.Text = "v$script:AppVersion"
-    $linkVersion.Font = $fontSmall
-    $linkVersion.AutoSize = $true
-    $linkVersion.LinkColor = $accent
-    $linkVersion.ActiveLinkColor = $accent
-    $linkVersion.LinkBehavior = 'HoverUnderline'
-    $linkVersion.Location = New-Object System.Drawing.Point(554, 66)
-    $linkVersion.Add_LinkClicked({ try { $null = & $script:System.OpenUrl $script:ProjectUrl } catch { } })
-    $header.Controls.Add($linkVersion)
+    $lblVer = New-Object System.Windows.Forms.LinkLabel
+    $lblVer.Text = "v$script:AppVersion"
+    $lblVer.Font = $fontSmall
+    $lblVer.AutoSize = $true
+    $lblVer.BackColor = [System.Drawing.Color]::Transparent
+    $lblVer.LinkColor = $muted
+    $lblVer.ActiveLinkColor = $accent
+    $lblVer.LinkBehavior = 'NeverUnderline'
+    $lblVer.Location = New-Object System.Drawing.Point(87, 86)
+    $lblVer.Add_LinkClicked({ try { $null = & $script:System.OpenUrl $script:ProjectUrl } catch { } })
+    $left.Controls.Add($lblVer)
 
-    # Language switch: re-labels the live window without a restart.
-    $linkLang = New-Object System.Windows.Forms.LinkLabel
-    $linkLang.Text = ('{0} >' -f (Get-LangLabel $script:LangCode))
-    $linkLang.Font = $fontSmall
-    $linkLang.AutoSize = $true
-    $linkLang.LinkColor = $muted
-    $linkLang.ActiveLinkColor = $accent
-    $linkLang.LinkBehavior = 'HoverUnderline'
-    $linkLang.Location = New-Object System.Drawing.Point(498, 66)
-    $linkLang.Add_LinkClicked({
-        $next = Get-NextLangCode -Code $script:LangCode
-        $null = Import-Language -Code $next
-        $linkLang.Text = ('{0} >' -f (Get-LangLabel $script:LangCode))
-        $lblSub.Text = (T 'Ui.Subtitle')
-        $lblChoose.Text = (T 'Ui.ChooseModules')
-        $cbShortcut.Text = (T 'Ui.AddShortcut')
-        $btnApply.Text = (T 'Ui.Apply')
-        $btnRestore.Text = (T 'Ui.Restore')
-        $status.Text = ''
-        if ($null -ne $script:OnRelabel) { & $script:OnRelabel }
-    })
-    $header.Controls.Add($linkLang)
+    $lblSection = New-Object System.Windows.Forms.Label
+    $lblSection.Text = (T 'Ui.ChooseModules')
+    $lblSection.Font = $fontSmall
+    $lblSection.ForeColor = $muted
+    $lblSection.AutoSize = $true
+    $lblSection.BackColor = [System.Drawing.Color]::Transparent
+    $lblSection.Location = New-Object System.Drawing.Point(22, 134)
+    $left.Controls.Add($lblSection)
 
-    # ---- module list -----------------------------------------------------
-    $lblChoose = New-Object System.Windows.Forms.Label
-    $lblChoose.Text = (T 'Ui.ChooseModules')
-    $lblChoose.Font = New-Object System.Drawing.Font('Segoe UI', 8)
-    $lblChoose.ForeColor = $muted
-    $lblChoose.AutoSize = $true
-    $lblChoose.Location = New-Object System.Drawing.Point(22, 112)
-    $form.Controls.Add($lblChoose)
-
-    $checks = New-Object System.Collections.ArrayList
-    $script:ModuleRows = New-Object System.Collections.ArrayList
-    $y = 134
-    foreach ($m in (Get-Modules)) {
+    $modules = @(Get-Modules)
+    $rows = New-Object System.Collections.ArrayList
+    $firstId = ''
+    $rowY = 158
+    foreach ($m in $modules) {
+        if ($firstId -eq '') { $firstId = $m.Id }
+        if (-not $script:GuiSelection.ContainsKey($m.Id)) {
+            $script:GuiSelection[$m.Id] = if ($null -ne $m.Default) { [bool]$m.Default } else { $true }
+        }
         $row = New-Object System.Windows.Forms.Panel
-        $row.Location = New-Object System.Drawing.Point(12, $y)
-        $row.Size = New-Object System.Drawing.Size(($W - 24), 58)
-        $row.BackColor = $panel
-
-        $cb = New-Object System.Windows.Forms.CheckBox
-        $cb.Text = $m.Title
-        $cb.Checked = [bool]$m.Default
-        $cb.Font = $fontUi
-        $cb.ForeColor = $fg
-        $cb.AutoSize = $true
-        $cb.Location = New-Object System.Drawing.Point(12, 8)
-        $row.Controls.Add($cb)
+        $row.Location = New-Object System.Drawing.Point(10, $rowY)
+        $row.Size = New-Object System.Drawing.Size(($sidebarW - 20), 44)
+        $row.BackColor = $side
+        $row.Cursor = 'Hand'
+        $row.Tag = $m.Id
+        $left.Controls.Add($row)
 
         $lbl = New-Object System.Windows.Forms.Label
-        $lbl.Text = $m.Detail
-        $lbl.Font = $fontSmall
-        $lbl.ForeColor = $muted
+        $lbl.Text = $m.Title
+        $lbl.Font = $fontUi
+        $lbl.ForeColor = $fg
         $lbl.AutoSize = $true
-        $lbl.Location = New-Object System.Drawing.Point(32, 32)
+        $lbl.BackColor = [System.Drawing.Color]::Transparent
+        $lbl.Location = New-Object System.Drawing.Point(12, 13)
+        $lbl.Tag = $m.Id
         $row.Controls.Add($lbl)
 
-        $form.Controls.Add($row)
-        [void]$checks.Add(@{ Id = $m.Id; Control = $cb })
-        [void]$script:ModuleRows.Add(@{ Id = $m.Id; Check = $cb; Detail = $lbl })
-        $y += 62
+        $switch = New-Switch -X 214 -Y 10 -Id $m.Id
+        $row.Controls.Add($switch)
+
+        $lbl.Add_Click({
+            param($s, $e)
+            if ($null -ne $script:OnPick) { & $script:OnPick ([string]$s.Tag) }
+        })
+        $row.Add_Click({
+            param($s, $e)
+            if ($null -ne $script:OnPick) { & $script:OnPick ([string]$s.Tag) }
+        })
+        $row.Add_MouseEnter({
+            param($s, $e)
+            if ([string]$s.Tag -ne [string]$script:CurrentModule) { $s.BackColor = $script:GuiHover }
+        })
+        $row.Add_MouseLeave({
+            param($s, $e)
+            if ([string]$s.Tag -ne [string]$script:CurrentModule) { $s.BackColor = $script:GuiSide }
+        })
+
+        [void]$rows.Add(@{ Id = $m.Id; Panel = $row; Label = $lbl; Switch = $switch })
+        $rowY += 48
     }
 
-    $cbShortcut = New-Object System.Windows.Forms.CheckBox
-    $cbShortcut.Text = (T 'Ui.AddShortcut')
-    $cbShortcut.Font = $fontSmall
-    $cbShortcut.ForeColor = $muted
-    $cbShortcut.AutoSize = $true
-    $cbShortcut.Location = New-Object System.Drawing.Point(34, ($y + 2))
-    $form.Controls.Add($cbShortcut)
-    $y += 28
+    $left.Add_MouseDown({
+        param($s, $e)
+        try {
+            [void][macOSify.Win]::ReleaseCapture()
+            [void][macOSify.Win]::SendMessage($s.FindForm().Handle, 0xA1, 2, 0)
+        } catch { }
+    })
 
-    # ---- log -------------------------------------------------------------
+    # ---- content ---------------------------------------------------------
+    $contentX = $sidebarW + 32
+    $contentW = $W - $contentX - 32
+
+    $title = New-Object System.Windows.Forms.Label
+    $title.Font = $fontBig
+    $title.ForeColor = $fg
+    $title.AutoSize = $false
+    $title.Size = New-Object System.Drawing.Size($contentW, 40)
+    $title.Location = New-Object System.Drawing.Point($contentX, 50)
+    $form.Controls.Add($title)
+
+    $detail = New-Object System.Windows.Forms.Label
+    $detail.Font = $fontUi
+    $detail.ForeColor = $muted
+    $detail.AutoSize = $false
+    $detail.Size = New-Object System.Drawing.Size($contentW, 44)
+    $detail.Location = New-Object System.Drawing.Point(($contentX + 2), 92)
+    $form.Controls.Add($detail)
+
+    $cardPanel = New-Object System.Windows.Forms.Panel
+    $cardPanel.Location = New-Object System.Drawing.Point($contentX, 150)
+    $cardPanel.Size = New-Object System.Drawing.Size($contentW, 128)
+    $cardPanel.BackColor = $card
+    $cardPanel.Region = New-RoundedRegion -Width $contentW -Height 128 -Radius 12
+    $form.Controls.Add($cardPanel)
+
+    $lblInclude = New-Object System.Windows.Forms.Label
+    $lblInclude.Text = (T 'Ui.Include')
+    $lblInclude.Font = $fontUi
+    $lblInclude.ForeColor = $fg
+    $lblInclude.AutoSize = $true
+    $lblInclude.BackColor = [System.Drawing.Color]::Transparent
+    $lblInclude.Location = New-Object System.Drawing.Point(18, 16)
+    $cardPanel.Controls.Add($lblInclude)
+
+    $lblIncludeHint = New-Object System.Windows.Forms.Label
+    $lblIncludeHint.Text = (T 'Ui.IncludeHint')
+    $lblIncludeHint.Font = $fontSmall
+    $lblIncludeHint.ForeColor = $muted
+    $lblIncludeHint.AutoSize = $true
+    $lblIncludeHint.BackColor = [System.Drawing.Color]::Transparent
+    $lblIncludeHint.Location = New-Object System.Drawing.Point(18, 38)
+    $cardPanel.Controls.Add($lblIncludeHint)
+
+    $switchInclude = New-Switch -X ($contentW - 58) -Y 20 -Id '__include'
+    $cardPanel.Controls.Add($switchInclude)
+
+    $sep = New-Object System.Windows.Forms.Panel
+    $sep.Location = New-Object System.Drawing.Point(18, 68)
+    $sep.Size = New-Object System.Drawing.Size(($contentW - 36), 1)
+    $sep.BackColor = $stroke
+    $cardPanel.Controls.Add($sep)
+
+    $lblShortcut = New-Object System.Windows.Forms.Label
+    $lblShortcut.Text = (T 'Ui.AddShortcut')
+    $lblShortcut.Font = $fontUi
+    $lblShortcut.ForeColor = $fg
+    $lblShortcut.AutoSize = $true
+    $lblShortcut.BackColor = [System.Drawing.Color]::Transparent
+    $lblShortcut.Location = New-Object System.Drawing.Point(18, 86)
+    $cardPanel.Controls.Add($lblShortcut)
+
+    $swShortcut = New-Switch -X ($contentW - 58) -Y 82 -Id 'shortcut'
+    $cardPanel.Controls.Add($swShortcut)
+
     $logBox = New-Object System.Windows.Forms.RichTextBox
-    $logBox.Location = New-Object System.Drawing.Point(20, ($y + 6))
-    $logBox.Size = New-Object System.Drawing.Size(($W - 40), 132)
-    $logBox.BackColor = [System.Drawing.Color]::FromArgb(21, 21, 23)
+    $logBox.Location = New-Object System.Drawing.Point($contentX, 294)
+    $logBox.Size = New-Object System.Drawing.Size($contentW, 212)
+    $logBox.BackColor = [System.Drawing.Color]::FromArgb(22, 22, 24)
     $logBox.ForeColor = $muted
-    $logBox.BorderStyle = 'FixedSingle'
+    $logBox.BorderStyle = 'None'
     $logBox.Font = $fontMono
     $logBox.ReadOnly = $true
     $logBox.ScrollBars = 'Vertical'
     $logBox.DetectUrls = $false
     $form.Controls.Add($logBox)
-    $y += 146
 
-    # Script scope, not a closure: the handler runs while this function is on
-    # the stack, but keeping the box here makes that dependency explicit.
     $script:LogBox = $logBox
     $script:OnLog = {
         param($line)
@@ -2205,52 +2415,129 @@ public static extern bool SetProcessDPIAware();
         [System.Windows.Forms.Application]::DoEvents()
     }
 
-    # Re-apply the module titles after a language switch.
-    $script:OnRelabel = {
-        $modules = @{}
-        foreach ($m in (Get-Modules)) { $modules[$m.Id] = $m }
-        foreach ($entry in $script:ModuleRows) {
-            if (-not $modules.ContainsKey($entry.Id)) { continue }
-            $entry.Check.Text = $modules[$entry.Id].Title
-            $entry.Detail.Text = $modules[$entry.Id].Detail
-        }
-    }
-
     # ---- footer ----------------------------------------------------------
     $status = New-Object System.Windows.Forms.Label
     $status.Text = ''
     $status.Font = $fontSmall
     $status.ForeColor = $muted
-    $status.AutoSize = $true
-    $status.Location = New-Object System.Drawing.Point(22, ($y + 4))
+    $status.AutoSize = $false
+    $status.Size = New-Object System.Drawing.Size(($contentW - 400), 20)
+    $status.Location = New-Object System.Drawing.Point(($contentX + 2), 532)
     $form.Controls.Add($status)
+
+    $btnRestore = New-Object System.Windows.Forms.Button
+    $btnRestore.Text = (T 'Ui.Restore')
+    $btnRestore.Size = New-Object System.Drawing.Size(168, 36)
+    $btnRestore.Location = New-Object System.Drawing.Point(($W - 32 - 164 - 12 - 168), 556)
+    $btnRestore.FlatStyle = 'Flat'
+    $btnRestore.BackColor = $card
+    $btnRestore.ForeColor = $fg
+    $btnRestore.FlatAppearance.BorderSize = 0
+    $btnRestore.Font = $fontUi
+    $btnRestore.Cursor = 'Hand'
+    $btnRestore.Region = New-RoundedRegion -Width 168 -Height 36 -Radius 9
+    $form.Controls.Add($btnRestore)
 
     $btnApply = New-Object System.Windows.Forms.Button
     $btnApply.Text = (T 'Ui.Apply')
-    $btnApply.Size = New-Object System.Drawing.Size(150, 38)
-    $btnApply.Location = New-Object System.Drawing.Point((($W - 150) / 2), ($y + 26))
+    $btnApply.Size = New-Object System.Drawing.Size(164, 36)
+    $btnApply.Location = New-Object System.Drawing.Point(($W - 32 - 164), 556)
     $btnApply.FlatStyle = 'Flat'
     $btnApply.BackColor = $accent
     $btnApply.ForeColor = [System.Drawing.Color]::White
     $btnApply.FlatAppearance.BorderSize = 0
     $btnApply.Font = $fontTitle
     $btnApply.Cursor = 'Hand'
+    $btnApply.Region = New-RoundedRegion -Width 164 -Height 36 -Radius 9
     $form.Controls.Add($btnApply)
 
-    $btnRestore = New-Object System.Windows.Forms.Button
-    $btnRestore.Text = (T 'Ui.Restore')
-    $btnRestore.Size = New-Object System.Drawing.Size(140, 38)
-    $btnRestore.Location = New-Object System.Drawing.Point(($W - 150 - 12 - 140), ($y + 26))
-    $btnRestore.FlatStyle = 'Flat'
-    $btnRestore.BackColor = $panel
-    $btnRestore.ForeColor = $fg
-    $btnRestore.FlatAppearance.BorderColor = $stroke
-    $btnRestore.Cursor = 'Hand'
-    $form.Controls.Add($btnRestore)
+    $linkLang = New-Object System.Windows.Forms.LinkLabel
+    $linkLang.Text = (Get-LangLabel (Get-NextLangCode))
+    $linkLang.Font = $fontSmall
+    $linkLang.AutoSize = $true
+    $linkLang.BackColor = [System.Drawing.Color]::Transparent
+    $linkLang.LinkColor = $muted
+    $linkLang.ActiveLinkColor = $accent
+    $linkLang.LinkBehavior = 'NeverUnderline'
+    $linkLang.Location = New-Object System.Drawing.Point(20, ($H - 34))
+    $linkLang.Add_LinkClicked({
+        $script:GuiRestartLang = (Get-NextLangCode)
+        $script:GuiRestart = $true
+        if ($null -ne $script:GuiForm) { $script:GuiForm.Close() }
+    })
+    $left.Controls.Add($linkLang)
+
+    # ---- behaviour -------------------------------------------------------
+    $script:CurrentModule = $firstId
+    $script:GuiRows = $rows
+    $script:GuiForm = $form
+
+    $script:OnPick = {
+        param($id)
+        $script:CurrentModule = $id
+        foreach ($r in $script:GuiRows) {
+            if ($r.Id -eq $id) {
+                $r.Panel.BackColor = $script:GuiPicked
+            } else {
+                $r.Panel.BackColor = $script:GuiSide
+            }
+        }
+        $m = Get-ModuleById $id
+        if ($null -ne $m) {
+            $script:GuiForm.Controls[0].Tag = $null
+            & $script:SetHeading $m.Title $m.Detail
+        }
+        $script:GuiForm.Refresh()
+    }
+
+    $script:SetHeading = {
+        param($text, $sub)
+        $script:HeadingText = $text
+        $script:HeadingSub = $sub
+        $script:HeadingLabel.Text = $text
+        $script:HeadingDetail.Text = $sub
+    }
+    $script:HeadingLabel = $title
+    $script:HeadingDetail = $detail
+
+    $script:OnSwitchChanged = {
+        param($id)
+        if ($id -eq 'shortcut') { return }
+        $on = [bool]$script:GuiSelection[$id]
+        foreach ($r in $script:GuiRows) {
+            if ($r.Id -eq $id) { $r.Switch.Invalidate(); $r.Switch.Update() }
+        }
+        if ($id -eq [string]$script:CurrentModule) {
+            $switchInclude.Invalidate()
+            $switchInclude.Update()
+        }
+        $n = 0
+        foreach ($k in $script:GuiSelection.Keys) { if ($script:GuiSelection[$k]) { $n++ } }
+        $status.ForeColor = $muted
+        $status.Text = (T 'Ui.SelectedCount' -Value @($n, $script:GuiRows.Count))
+    }
+
+    # The card's switch edits the module currently on screen - one control, no
+    # second copy of the state.
+    $switchInclude.Tag = '__include'
+    $switchInclude.Add_Click({
+        param($s, $e)
+        $id = [string]$script:CurrentModule
+        if ($id -eq '') { return }
+        $script:GuiSelection[$id] = -not [bool]$script:GuiSelection[$id]
+        if ($null -ne $script:OnSwitchChanged) { & $script:OnSwitchChanged $id }
+        $s.Invalidate()
+        $s.Update()
+    })
+
+    & $script:OnPick $firstId
+    & $script:OnSwitchChanged $firstId
 
     $btnApply.Add_Click({
         $selected = @()
-        foreach ($c in $checks) { if ($c.Control.Checked) { $selected += $c.Id } }
+        foreach ($r in $script:GuiRows) {
+            if ([bool]$script:GuiSelection[$r.Id]) { $selected += $r.Id }
+        }
         if ($selected.Count -eq 0) {
             [void][System.Windows.Forms.MessageBox]::Show((T 'Ui.SelectOne'), $script:AppName)
             return
@@ -2263,8 +2550,6 @@ public static extern bool SetProcessDPIAware();
         try {
             $logBox.Clear()
             $script:Options.SkipPackages = $false
-            # An existing backup is never overwritten from the GUI either; the
-            # user is asked, and a "no" leaves the journal untouched.
             $merge = $false
             if ($null -ne (Get-SavedState)) {
                 $answer = [System.Windows.Forms.MessageBox]::Show(
@@ -2275,7 +2560,7 @@ public static extern bool SetProcessDPIAware();
                 if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
                 $merge = $true
             }
-            $r = Invoke-Apply -ModuleIds $selected -CreateDesktopShortcut $cbShortcut.Checked -Merge:$merge
+            $r = Invoke-Apply -ModuleIds $selected -CreateDesktopShortcut $script:GuiShortcut -Merge:$merge
             if ($r.Failed -gt 0) {
                 $status.ForeColor = $amber
                 $status.Text = (T 'Ui.NeedAttention' -Value $r.Failed)
@@ -2326,16 +2611,25 @@ public static extern bool SetProcessDPIAware();
         }
     })
 
-    # Update check off the startup path so the window never waits on GitHub.
+    foreach ($drag in @($title, $detail)) {
+        $drag.Add_MouseDown({
+            param($s, $e)
+            try {
+                [void][macOSify.Win]::ReleaseCapture()
+                [void][macOSify.Win]::SendMessage($s.FindForm().Handle, 0xA1, 2, 0)
+            } catch { }
+        })
+    }
+
     $timer = New-Object System.Windows.Forms.Timer
     $timer.Interval = 900
     $timer.Add_Tick({
         $timer.Stop()
         $u = Get-UpdateStatus
         if ($u.Status -eq 'update') {
-            $linkVersion.Text = "v$script:AppVersion -> $($u.Latest)"
-            $linkVersion.LinkColor = $amber
-            $linkVersion.Add_LinkClicked({ try { $null = & $script:System.OpenUrl $u.Url } catch { } })
+            $lblVer.Text = "v$script:AppVersion -> $($u.Latest)"
+            $lblVer.LinkColor = $amber
+            $lblVer.Add_LinkClicked({ try { $null = & $script:System.OpenUrl $u.Url } catch { } })
         }
         Write-Log $u.Message -Level Info
     })
@@ -2343,11 +2637,34 @@ public static extern bool SetProcessDPIAware();
     $form.Add_FormClosed({
         $script:OnLog = $null
         $script:LogBox = $null
+        $script:OnPick = $null
+        $script:OnSwitchChanged = $null
+        $script:GuiForm = $null
     })
 
     Write-Log (T 'Ui.Ready' -Value @($script:AppName, $script:AppVersion)) -Level Info
     [void]$form.ShowDialog()
     $form.Dispose()
+}
+
+function Show-Gui {
+    <#
+        Window loop. A language switch closes the window and builds a new one in
+        the other language, keeping the selection.
+    #>
+    if ($null -eq $script:GuiSelection) { $script:GuiSelection = @{} }
+    if ($null -eq $script:GuiShortcut) { $script:GuiShortcut = $false }
+    if ($null -eq $script:GuiRestart) { $script:GuiRestart = $false }
+
+    while ($true) {
+        $script:GuiRestart = $false
+        $script:GuiRestartLang = ''
+        Show-GuiWindow
+        if (-not $script:GuiRestart) { break }
+        if ($script:GuiRestartLang -ne '') {
+            try { Import-Language $script:GuiRestartLang } catch { }
+        }
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -2374,7 +2691,16 @@ function Invoke-Elevation {
 
     $exe = (Get-Process -Id $PID).Path
     if (-not $exe) { $exe = 'powershell.exe' }
-    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") + $Arguments
+    # Packaged as macOSify.exe (ps2exe) there is no script file to hand to
+    # -File: the compiler defines $MacOSify_Compiled and the child gets the
+    # switches directly.
+    $argList = @()
+    $compiled = (Test-Path Variable:\MacOSify_Compiled) -and $true
+    if ($compiled) {
+        $argList = @('-NoProfile') + $Arguments
+    } else {
+        $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") + $Arguments
+    }
     try {
         # -Wait + -PassThru: without them we would print "done" while the
         # elevated window is still working, and lose its exit code.

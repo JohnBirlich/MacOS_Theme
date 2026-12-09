@@ -27,3 +27,7 @@ $RECYCLE.BIN/
 # Node (the test harness uses plain node, no dependencies)
 node_modules/
 npm-debug.log*
+
+# release checksums are build output, not source
+macOSify-*.zip
+macOSify-*.zip.sha256

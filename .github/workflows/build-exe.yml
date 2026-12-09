@@ -1,0 +1,126 @@
+name: Build the exe
+
+# The .exe is compiled here, not committed: ps2exe needs Windows, and a binary
+# in the repository would be a binary nobody can review. Every push to main gets
+# a build; pushing a v* tag also attaches it to the release.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Compile macOSify.exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run the suite first - never package a broken tree
+        run: node tests/run-tests.js
+
+      - name: Install ps2exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module ps2exe -Scope CurrentUser -Force -AllowClobber
+          (Get-Module ps2exe -ListAvailable | Select-Object -First 1).Version.ToString()
+
+      - name: Compile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path MacOSify.ps1 -Pattern "^\`$script:AppVersion *= *'([^']*)'").Matches[0].Groups[1].Value
+          Write-Host "packaging version $version"
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          # -NoConsole: the app is a window, not a console program.
+          # -x64: every Windows 10/11 that runs this is 64-bit.
+          # The icon is what Explorer shows; it comes from the same .ico the
+          # window loads at runtime.
+          Invoke-PS2Exe -InputFile MacOSify.ps1 `
+            -OutputFile dist/macOSify.exe `
+            -IconFile assets/macosify.ico `
+            -Title 'macOSify' `
+            -Description 'Give Windows 10 and 11 a macOS look - and take it back off again' `
+            -Company 'macOSify' `
+            -Product 'macOSify' `
+            -Version $version `
+            -Copyright 'GPL-3.0-or-later' `
+            -NoConsole `
+            -x64 `
+            -RequireAdmin
+          if (-not (Test-Path dist/macOSify.exe)) { throw 'the compiler produced no exe' }
+          $exe = Get-Item dist/macOSify.exe
+          if ($exe.Length -lt 20000) { throw "the exe is only $($exe.Length) bytes - packaging failed" }
+          Write-Host "built $($exe.Length) bytes"
+
+      - name: Prove the exe runs and reports its version
+        shell: pwsh
+        run: |
+          # A compiler that silently produces a stub is worse than none. -Version
+          # is the cheapest thing that proves the script inside the exe starts.
+          $out = & .\dist\macOSify.exe -Version
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { throw "-Version exited $code" }
+          $version = (Select-String -Path MacOSify.ps1 -Pattern "^\`$script:AppVersion *= *'([^']*)'").Matches[0].Groups[1].Value
+          if (-not ($out -match [regex]::Escape($version))) { throw "the exe did not report version $version" }
+
+      - name: Prove the window really opens
+        shell: pwsh
+        run: |
+          # -Version only proves the engine starts. Start the window without
+          # showing it for longer than the update-check timer would need, then
+          # close it: if the form cannot be built, this fails here and not on a
+          # user's machine.
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = (Resolve-Path .\dist\macOSify.exe)
+          $psi.ArgumentList.Add('-NoElevate')
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardError = $true
+          $p = [System.Diagnostics.Process]::Start($psi)
+          Start-Sleep -Seconds 6
+          if ($p.HasExited) {
+            $err = $p.StandardError.ReadToEnd()
+            throw "the window process exited on its own (code $($p.ExitCode)): $err"
+          }
+          $p.CloseMainWindow() | Out-Null
+          Start-Sleep -Seconds 1
+          if (-not $p.HasExited) { $p.Kill() }
+          Write-Host 'the window stayed open'
+
+      - name: Build the release bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path MacOSify.ps1 -Pattern "^\`$script:AppVersion *= *'([^']*)'").Matches[0].Groups[1].Value
+          $dir = "dist/macOSify-$version"
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          Copy-Item dist/macOSify.exe $dir
+          Copy-Item MacOSify.ps1, Launch.cmd, Uninstall.cmd, README.md, CHANGELOG.md, LICENSE $dir
+          Copy-Item -Recurse lang, assets $dir
+          Compress-Archive -Path $dir -DestinationPath "dist/macOSify-$version-win64.zip" -Force
+          $hash = (Get-FileHash "dist/macOSify-$version-win64.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  macOSify-$version-win64.zip" | Set-Content "dist/macOSify-$version-win64.zip.sha256" -Encoding ascii
+          Get-ChildItem dist | Format-Table Name, Length
+          "VERSION=$version" | Out-File $env:GITHUB_ENV -Append
+
+      - name: Attach the bundle to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release upload $tag "dist/macOSify-$env:VERSION-win64.zip" "dist/macOSify-$env:VERSION-win64.zip.sha256" --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOSify-exe
+          path: |
+            dist/macOSify.exe
+            dist/macOSify-*-win64.zip
+            dist/macOSify-*-win64.zip.sha256

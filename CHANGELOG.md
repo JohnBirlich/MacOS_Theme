@@ -4,6 +4,55 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-09
+
+The first feature release since 1.2.0: a real application, not a script window.
+Everything about applying and restoring is unchanged - this release is the shell
+around it.
+
+### Added
+
+- **`macOSify.exe`**, built in CI by `.github/workflows/build-exe.yml` with
+  [ps2exe](https://github.com/MScholtes/PS2EXE): packaged `MacOSify.ps1` with an
+  icon, no console window, `-x64`, `-RequireAdmin`. Every push to `main` builds
+  it; a `v*` tag also attaches `macOSify-<version>-win64.zip` (+ SHA-256) to the
+  release. One code base - a second implementation could drift from the one the
+  tests cover, which is the opposite of what this cycle has been about.
+- **An application icon** (`assets/macosify.ico`, 16 to 256 px) and the window
+  icon that goes with it.
+- **A macOS-style window**: frameless with rounded corners, traffic lights that
+  work (close, minimise), drag by the heading or the empty sidebar, a sidebar of
+  modules with macOS switches, a description pane, a settings card, the log and a
+  blue pill button for Apply.
+- Windows PowerShell and the packaged exe both elevate correctly: the child of
+  an elevated run gets the switches directly instead of being handed a script
+  path that does not exist inside the exe.
+
+### Changed
+
+- The language switch rebuilds the window in the new language instead of
+  relabelling every control, and keeps the module selection.
+- `Ui.Subtitle` is gone (the heading carries the description now);
+  `Ui.Include`, `Ui.IncludeHint` and `Ui.SelectedCount` are new, in all six
+  languages.
+- Release checksums are no longer committed: `macOSify-*.zip` and
+  `macOSify-*.zip.sha256` are build output and are ignored now.
+
+### Tests
+
+- 150 checks. New: the window layout must fit the sidebar, seven rows, the log
+  and both buttons without overlap; the window must be frameless, rounded,
+  draggable and have working traffic lights; the `.ico` must really contain
+  16/32/48/128/256 px images, which caught ImageMagick writing every entry as
+  256 px.
+
+### Not yet verified
+
+The exe is built and smoke-checked on `windows-latest` - `-Version` exits 0 and
+the window process stays alive - but it has not been run on a real Windows 10 or
+11 desktop, and no apply/restore has happened on one. Same caveat as before, in
+the README.
+
 ## [1.3.7] - 2026-12-09
 
 The three findings from the 1.3.6 review. All three were right, including one
@@ -419,6 +468,7 @@ First public release.
   lexer, parser and evaluator plus an in-memory registry, file system, `winget`
   and Explorer, covering an exact apply/restore round trip.
 
+[1.4.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.4.0
 [1.3.7]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.7
 [1.3.6]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.6
 [1.3.5]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.5

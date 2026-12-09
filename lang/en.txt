@@ -3,11 +3,13 @@
 # Lines starting with # are comments. Keep this file UTF-8 (no BOM).
 
 # ---------------------------------------------------------------- UI: header
-Ui.Subtitle=A macOS look for Windows 10 and 11 - reversible.
 
 # ------------------------------------------------------------ UI: module list
 Ui.ChooseModules=CHOOSE WHAT TO INSTALL
 Ui.AddShortcut=Add a desktop shortcut for later restores
+Ui.Include=Include in the next Apply
+Ui.IncludeHint=This is the switch for the item selected on the left.
+Ui.SelectedCount={0} of {1} items selected
 
 # ------------------------------------------------------------------- UI: buttons
 Ui.Apply=Apply theme

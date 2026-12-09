@@ -60,6 +60,25 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Language de
 
 ## Установка
 
+### Готовое приложение (`macOSify.exe`)
+
+1. Скачайте **`macOSify-<версия>-win64.zip`** со страницы
+   [релизов](https://github.com/JohnBirlich/MacOS_Theme/releases) — надёжнее,
+   чем ZIP исходников: в нём уже собранное приложение.
+2. Распакуйте архив целиком в постоянное место, например `C:\Tools\MacOSify`.
+3. Запустите **`macOSify.exe`**. Права администратора приложение запросит само.
+4. Выберите модули в боковом списке и нажмите **«Применить тему»**.
+
+`.exe` — это тот же `MacOSify.ps1`, упакованный [ps2exe](https://github.com/MScholtes/PS2EXE):
+одна кодовая база, а не вторая реализация, которая может разойтись с первой.
+Приложению нужен встроенный в Windows PowerShell 5.1 — он есть в любой
+Windows 10 и 11.
+
+Вместе с `macOSify.exe` должны лежать папки `assets` (иконка и обои) и `lang`
+(языки): приложение ищет их рядом с собой.
+
+### Из исходников
+
 1. Скачайте репозиторий (*Code → Download ZIP*) и распакуйте в постоянное
    место, например `C:\Tools\MacOS_Theme`.
 2. Двойной щелчок по **`Launch.cmd`** — скрипт сам попросит права администратора.
@@ -69,6 +88,15 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Language de
 
 `Launch.cmd`, `Uninstall.cmd`, `MacOSify.ps1`, папки `assets` и `lang` должны
 лежать вместе: пути ищутся относительно скрипта.
+
+### Как выглядит окно
+
+Окно без системной рамки, со скруглёнными углами и светофорами macOS: слева
+список модулей с переключателями в стиле macOS, справа — описание выбранного
+пункта, карточка параметров, журнал и синяя кнопка **«Применить тему»**. Окно
+перетаскивается за заголовок и за пустую часть боковой панели, закрывается
+красной точкой, сворачивается жёлтой. Язык переключается ссылкой внизу слева;
+выбор модулей при этом сохраняется.
 
 ### Модули
 
@@ -319,6 +347,26 @@ run.
 
 ## Installation
 
+### The packaged app (`macOSify.exe`)
+
+1. Download **`macOSify-<version>-win64.zip`** from the
+   [releases page](https://github.com/JohnBirlich/MacOS_Theme/releases) - it is a
+   better download than the source ZIP because the app inside is already built.
+2. Unpack the whole archive somewhere permanent, for example
+   `C:\Tools\MacOSify`.
+3. Run **`macOSify.exe`**. It asks for administrator rights itself.
+4. Tick modules in the sidebar and press **Apply theme**.
+
+The `.exe` is the same `MacOSify.ps1`, packaged with
+[ps2exe](https://github.com/MScholtes/PS2EXE): one code base, not a second
+implementation that can drift from the tested one. It needs the Windows
+PowerShell 5.1 that ships with Windows 10 and 11.
+
+Keep the `assets` folder (icon and wallpaper) and the `lang` folder next to
+`macOSify.exe`: the app looks for them beside itself.
+
+### From source
+
 1. Download the repository (green **Code** button, *Download ZIP*) and unpack it
    somewhere permanent, for example `C:\Tools\MacOS_Theme`.
 2. Double-click **`Launch.cmd`** - the script asks for elevation itself.
@@ -327,6 +375,15 @@ run.
 
 Keep `Launch.cmd`, `Uninstall.cmd`, `MacOSify.ps1` and the `assets` and `lang`
 folders together: the script finds its files relative to itself.
+
+### What the window looks like
+
+A frameless window with rounded corners and macOS traffic lights: module list
+with macOS switches on the left, a description of the selected item, a settings
+card, the log and a blue **Apply theme** pill on the right. Drag it by the
+heading or the empty part of the sidebar; the red dot closes it, the yellow one
+minimises it. The language link sits at the bottom left and keeps your selection
+when it rebuilds the window.
 
 ### Modules
 
