@@ -94,7 +94,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:AppName     = 'macOSify'
-$script:AppVersion  = '1.3.0'
+$script:AppVersion  = '1.3.1'
 $script:ProjectUrl  = 'https://github.com/JohnBirlich/MacOS_Theme'
 $script:IssuesUrl   = 'https://github.com/JohnBirlich/MacOS_Theme/issues/new/choose'
 $script:ReleasesApi = 'https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest'
@@ -558,6 +558,20 @@ function New-NativeRegistry {
             return $true
         }
 
+        GetValueNames = {
+            param($Key)
+            $k = Open-RegistryKey -Path $Key
+            if ($null -eq $k) { return @() }
+            try { return @($k.GetValueNames()) } finally { $k.Dispose() }
+        }
+
+        GetSubKeyNames = {
+            param($Key)
+            $k = Open-RegistryKey -Path $Key
+            if ($null -eq $k) { return @() }
+            try { return @($k.GetSubKeyNames()) } finally { $k.Dispose() }
+        }
+
         EnsureKey = {
             param($Key)
             if (Test-RegKey -Key $Key) { return }
@@ -569,16 +583,27 @@ function New-NativeRegistry {
         }
 
         RemoveKey = {
+            <#
+                Delete ONE leaf key, never a tree, and never quietly: an error is
+                re-thrown and the result is verified afterwards, so the caller
+                cannot record a key as removed when it is still there.
+            #>
             param($Key)
             $parts = Split-RegistryPath -Key $Key
-            if ($parts.SubKey -eq '') { return }
+            if ($parts.SubKey -eq '') { throw "Refusing to delete a whole hive ($Key)." }
             $slash = $parts.SubKey.LastIndexOf('\')
             $parent = if ($slash -gt 0) { $parts.SubKey.Substring(0, $slash) } else { '' }
             $leaf = if ($slash -gt 0) { $parts.SubKey.Substring($slash + 1) } else { $parts.SubKey }
 
             $parentKey = if ($parent -eq '') { Open-RegistryKey -Path $parts.Hive -Writable } else { Open-RegistryKey -Path ("{0}:\{1}" -f $parts.Hive, $parent) -Writable }
-            if ($null -eq $parentKey) { return }
-            try { $parentKey.DeleteSubKeyTree($leaf, $false) } catch { } finally { $parentKey.Dispose() }
+            if ($null -eq $parentKey) { throw "Could not open the parent of $Key" }
+            try {
+                # Non-recursive on purpose: a key that has grown subkeys since
+                # we created it now holds somebody else's data.
+                $parentKey.DeleteSubKey($leaf, $false)
+            } finally { $parentKey.Dispose() }
+
+            if (Test-RegKey -Key $Key) { throw "The registry key $Key could not be removed." }
         }
     }
 }
@@ -802,20 +827,33 @@ function Add-CreatedFile {
 }
 
 function Restore-BackedFile {
-    <# Put one journalled file back: rewrite the old content, or delete ours. #>
+    <#
+        Put one journalled file back: rewrite the old content, or delete the
+        one we created. Both branches are verified afterwards and throw when
+        the file system did not actually reach the expected state - a silent
+        "already done" here would let the restore throw its journal away.
+    #>
     param($Entry)
 
+    $path = [string]$Entry.Path
+    if ([string]::IsNullOrWhiteSpace($path)) { throw 'The journal contains an empty file path.' }
+
     if ($Entry.Existed) {
-        if ([string]::IsNullOrEmpty([string]$Entry.Content)) { return $false }
-        $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$Entry.Content))
-        $dir = [System.IO.Path]::GetDirectoryName([string]$Entry.Path)
-        if ($dir) {
-            try { Ensure-Directory $dir } catch { }
+        if ([string]::IsNullOrEmpty([string]$Entry.Content)) {
+            throw "No saved copy of $path is recorded, so it cannot be restored."
         }
-        [System.IO.File]::WriteAllText([string]$Entry.Path, $text, (New-Object System.Text.UTF8Encoding($false)))
+        $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$Entry.Content))
+        $dir = [System.IO.Path]::GetDirectoryName($path)
+        if ($dir) { Ensure-Directory $dir }
+        [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false)))
+        if (-not (Test-Path -LiteralPath $path)) { throw "The file $path could not be written back." }
         return $true
     }
-    if (Test-Path -LiteralPath $Entry.Path) { Remove-Item -LiteralPath $Entry.Path -Force -ErrorAction SilentlyContinue }
+
+    if (Test-Path -LiteralPath $path) {
+        Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+    }
+    if (Test-Path -LiteralPath $path) { throw "The file $path could not be deleted." }
     return $false
 }
 
@@ -1088,15 +1126,90 @@ function Get-SavedState {
     }
 }
 
+function Get-JournalCount {
+    <# Count of one journaled collection on a state object, 0 when it is absent. #>
+    param($State, [string]$Name)
+
+    if ($null -eq $State) { return 0 }
+    $value = $null
+    try { $value = $State.$Name } catch { return 0 }
+    if ($null -eq $value) { return 0 }
+    return @($value).Count
+}
+
+function Test-JournalActive {
+    <#
+        Anything a restore would replay counts as an active journal - not just
+        registry values, keys and files. A run that only installed packages
+        (Seelen, TranslucentTB, Mica, PowerToys, Windhawk) changes no registry
+        value at all, and it still must block a second apply.
+    #>
+    param($State)
+
+    if ($null -eq $State) { return $false }
+    foreach ($name in @('Values', 'Keys', 'Files', 'Packages')) {
+        if ((Get-JournalCount -State $State -Name $name) -gt 0) { return $true }
+    }
+    # A wallpaper or a desktop shortcut we replaced is state we owe the user.
+    $wallpaper = $null
+    try { $wallpaper = $State.Wallpaper } catch { $wallpaper = $null }
+    if ($null -ne $wallpaper) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$wallpaper.OriginalPath)) { return $true }
+        if (-not [string]::IsNullOrWhiteSpace([string]$wallpaper.BackupPath)) { return $true }
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$State.Shortcut)) { return $true }
+
+    # A journal that lists modules has work in it even if the collection is
+    # empty, unless it is the explicit leftovers-only record of a partial run.
+    if ((Get-JournalCount -State $State -Name 'Modules') -gt 0 -and -not $State.Partial) { return $true }
+    return $false
+}
+
 function Save-State {
     param([Parameter(Mandatory)]$State)
 
     Ensure-Directory $script:StateDir
     $json = $State | ConvertTo-Json -Depth 10
     $tmp = $script:StateFile + '.tmp'
+    $old = $script:StateFile + '.old'
+
+    # Write, then swap atomically where the file system allows it. The previous
+    # journal is never deleted before its replacement is confirmed: it is either
+    # kept by .NET's own backup copy (File.Replace) or copied aside first.
     [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
-    if (Test-Path -LiteralPath $script:StateFile) { Remove-Item -LiteralPath $script:StateFile -Force }
-    Move-Item -LiteralPath $tmp -Destination $script:StateFile -Force
+    if (-not (Test-Path -LiteralPath $tmp)) { throw "Could not write $tmp" }
+
+    if (Test-Path -LiteralPath $script:StateFile) {
+        $swapped = $false
+        try {
+            # Atomic on NTFS: replaces the file and keeps the old one as $old.
+            [System.IO.File]::Replace($tmp, $script:StateFile, $old)
+            $swapped = $true
+        } catch {
+            $swapped = $false
+        }
+        if (-not $swapped) {
+            # Fallback for file systems without an atomic replace: copy the old
+            # journal aside first, then swap, and put it back if the swap fails.
+            Copy-Item -LiteralPath $script:StateFile -Destination $old -Force
+            try {
+                Remove-Item -LiteralPath $script:StateFile -Force -ErrorAction Stop
+                Move-Item -LiteralPath $tmp -Destination $script:StateFile -Force
+            } catch {
+                if (-not (Test-Path -LiteralPath $script:StateFile) -and (Test-Path -LiteralPath $old)) {
+                    Copy-Item -LiteralPath $old -Destination $script:StateFile -Force
+                }
+                throw $_.Exception
+            }
+        }
+    } else {
+        Move-Item -LiteralPath $tmp -Destination $script:StateFile -Force
+    }
+
+    if (-not (Test-Path -LiteralPath $script:StateFile)) {
+        throw "The journal was not written to $script:StateFile"
+    }
+    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
     Write-Log (T 'Log.StateSaved' -Value $script:StateFile) -Level Ok
 }
 
@@ -1236,7 +1349,15 @@ function Get-Modules {
                     if (Test-Path -LiteralPath $cfg) { Write-Log (T 'Log.TranslucentKept') -Level Info }
                     return
                 }
-                if (Test-Path -LiteralPath $cfg) { Remove-Item -LiteralPath $cfg -Force -ErrorAction SilentlyContinue }
+                # Deleting the file is the restore's job (restore mode) or ours
+                # (a plain revert): either way a failure must be visible, so the
+                # error is not swallowed here. In restore mode the journal entry
+                # is the single source of truth and does the removal, verified.
+                $inRestore = (@($script:BackedFiles) | Where-Object { $_.Path -eq $cfg }).Count -gt 0
+                if (-not $inRestore -and (Test-Path -LiteralPath $cfg)) {
+                    Remove-Item -LiteralPath $cfg -Force -ErrorAction Stop
+                    if (Test-Path -LiteralPath $cfg) { throw "Could not remove $cfg" }
+                }
             }
         }
 
@@ -1360,12 +1481,7 @@ function Invoke-Apply {
     if (-not $ModuleIds -or $ModuleIds.Count -eq 0) { $ModuleIds = Get-DefaultModuleIds }
 
     $existing = Get-SavedState
-    $hasJournal = $false
-    if ($null -ne $existing) {
-        if ($null -ne $existing.Values -and @($existing.Values).Count -gt 0) { $hasJournal = $true }
-        if ($null -ne $existing.Keys -and @($existing.Keys).Count -gt 0) { $hasJournal = $true }
-        if ($null -ne $existing.Files -and @($existing.Files).Count -gt 0) { $hasJournal = $true }
-    }
+    $hasJournal = Test-JournalActive -State $existing
 
     if ($hasJournal -and -not $Merge) {
         # Refusing is the only honest option: writing on top of the journal
@@ -1611,9 +1727,11 @@ function Invoke-Restore {
     $files = @()
     if ($null -ne $state.Files) { $files = @($state.Files) }
     $filesLeft = @()
-    $manual = @()
     foreach ($entry in $files) {
         try {
+            # Restore-BackedFile verifies with the file system and throws when
+            # the file did not actually change, so a silent failure can never
+            # be counted as a finished step.
             $null = Restore-BackedFile -Entry $entry
             if ($entry.Existed) { $result.RestoredFiles++ }
         } catch {
@@ -1660,12 +1778,16 @@ function Invoke-Restore {
         Write-Log (T 'Log.RegistryRestored' -Value @($result.RestoredValues, $result.RemovedValues)) -Level Ok
     }
 
-    # 6. keys we created: only when nothing of ours is left inside them
+    # 6. keys we created. A key is only removed when it is empty again: if it
+    #    holds values we did not journal, or subkeys added since, it belongs to
+    #    somebody else now and is left alone. Removal is verified by the
+    #    registry adapter, and a failed removal stays in the journal.
     $keys = @()
     if ($null -ne $state.Keys) { $keys = @($state.Keys) }
     $keysLeft = @()
     foreach ($k in $keys) {
         $keyPath = [string]$k.Key
+
         $inUse = $false
         foreach ($left in $valuesLeft) {
             if ([string]$left.Key -eq $keyPath) { $inUse = $true }
@@ -1674,21 +1796,50 @@ function Invoke-Restore {
             $keysLeft += $k
             continue
         }
+
+        $names = @()
+        $subKeys = @()
+        try {
+            $names = @(& $script:Registry.GetValueNames $keyPath)
+            $subKeys = @(& $script:Registry.GetSubKeyNames $keyPath)
+        } catch {
+            Write-Log (T 'Log.KeyKept' -Value $keyPath) -Level Warn
+            $keysLeft += $k
+            continue
+        }
+        if ($names.Count -gt 0 -or $subKeys.Count -gt 0) {
+            # New data appeared (another program, or the user): only our own
+            # values are ours to delete, and they already are.
+            Write-Log (T 'Log.KeyHasData' -Value @($keyPath, $names.Count)) -Level Info
+            $keysLeft += $k
+            $result.Messages += (T 'Log.KeyHasData' -Value @($keyPath, $names.Count))
+            continue
+        }
+
         try {
             & $script:Registry.RemoveKey $keyPath
+            if (& $script:Registry.KeyExists $keyPath) { throw 'the key is still present' }
             $result.RemovedKeys++
         } catch {
-            # A key that is still there is not an error (it may hold values we
-            # never touched) - but we must not claim to have removed it.
-            Write-Log (T 'Log.KeyKept' -Value $keyPath) -Level Info
+            Write-Log (T 'Log.KeyRemoveFailed' -Value @($keyPath, $_.Exception.Message)) -Level Warn
             $keysLeft += $k
+            $result.Errors += $keyPath
         }
     }
 
-    # 7. wallpaper: the user's original path first, our copy only as fallback
+    # 7. wallpaper: the user's original path first, our copy only as fallback.
+    #    "There was no original wallpaper" is not a failure; "there was one and
+    #    it could not be put back" is, and it must keep the journal.
     if ($null -ne $state.Wallpaper) {
+        $hadWallpaper = -not [string]::IsNullOrWhiteSpace([string]$state.Wallpaper.OriginalPath)
         $result.Wallpaper = Restore-Wallpaper -Wallpaper $state.Wallpaper
-        if (-not $result.Wallpaper) { $result.Messages += (T 'Log.WallpaperGone') }
+        if (-not $result.Wallpaper) {
+            if ($hadWallpaper) {
+                $result.Errors += (T 'Log.WallpaperRestoreFailed' -Value ([string]$state.Wallpaper.OriginalPath))
+            } else {
+                $result.Messages += (T 'Log.WallpaperGone')
+            }
+        }
     }
 
     $result.Errors = @($result.Errors)

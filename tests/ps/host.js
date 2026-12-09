@@ -39,6 +39,26 @@ class Registry {
     return false;
   }
 
+  // Value names and direct subkey names of one key, as the native adapter's
+  // GetValueNames / GetSubKeyNames would return them.
+  valueNames(p) {
+    const key = this.norm(p);
+    if (!this.keys.has(key)) return [];
+    return Array.from(this.keys.get(key).values()).map((v) => v.name);
+  }
+
+  subKeyNames(p) {
+    const key = this.norm(p);
+    const names = new Set();
+    for (const existing of this.keys.keys()) {
+      if (existing.startsWith(key + '\\')) {
+        const rest = existing.slice(key.length + 1);
+        names.add(rest.split('\\')[0]);
+      }
+    }
+    return Array.from(names);
+  }
+
   get(p, name) {
     const key = this.norm(p);
     if (!this.keys.has(key)) return null;
@@ -208,10 +228,30 @@ function buildHost(options = {}) {
     },
 
     'remove-item': {
-      params: { LiteralPath: 'string', Path: 'string', Force: 'switch' },
+      params: { LiteralPath: 'string', Path: 'string', Force: 'switch', ErrorAction: 'string' },
       run: (b) => {
         const p = b.named.literalpath !== undefined ? b.named.literalpath : b.named.path;
+        // A locked file: nothing happens, and only -ErrorAction Stop reports it.
+        const locked = (config.fileDeleteFails || [])
+          .some((blocked) => fsys.norm(blocked) === fsys.norm(toStr(p)));
+        if (locked) {
+          if (b.named.erroraction === 'Stop') throw new PSThrow(`Cannot remove item ${toStr(p)}: access is denied.`);
+          return null;
+        }
         fsys.delete(p);
+        return null;
+      }
+    },
+
+    'copy-item': {
+      positional: ['LiteralPath', 'Destination'],
+      params: { LiteralPath: 'string', Path: 'string', Destination: 'string', Force: 'switch' },
+      run: (b) => {
+        const from = b.named.literalpath !== undefined ? b.named.literalpath : b.named.path;
+        const to = b.named.destination;
+        const content = fsys.read(from);
+        if (content === null) throw new PSThrow(`Cannot find path '${from}'.`);
+        fsys.write(to, content);
         return null;
       }
     },
@@ -221,6 +261,10 @@ function buildHost(options = {}) {
       run: (b) => {
         const from = b.named.literalpath !== undefined ? b.named.literalpath : b.named.path;
         const to = b.named.destination;
+        // A destination that cannot be replaced (ACLs, a locked file...).
+        if ((config.moveFailsTo || []).some((blocked) => fsys.norm(blocked) === fsys.norm(toStr(to)))) {
+          throw new PSThrow(`Cannot move to '${toStr(to)}': access is denied.`);
+        }
         const content = fsys.read(from);
         if (content === null) throw new PSThrow(`Cannot find path '${from}'.`);
         fsys.write(to, content);
@@ -476,6 +520,23 @@ function buildHost(options = {}) {
         return null;
       },
       Delete: (args) => { fsys.delete(toStr(args[0])); return null; },
+      // File.Replace(source, destination, backup): the atomic swap Save-State
+      // uses on NTFS. config.noAtomicReplace models a non-NTFS volume.
+      Replace: (args) => {
+        const [source, destination, backup] = args.map(toStr);
+        if (config.noAtomicReplace) throw new PSThrow('Atomic replace is not supported on this volume.');
+        const content = fsys.read(source);
+        if (content === null) throw new PSThrow(`Cannot find file '${source}'.`);
+        const previous = fsys.read(destination);
+        if (previous === null) throw new PSThrow(`Cannot find file '${destination}'.`);
+        if ((config.moveFailsTo || []).some((b) => fsys.norm(b) === fsys.norm(destination))) {
+          throw new PSThrow(`Cannot replace '${destination}': access is denied.`);
+        }
+        if (backup) fsys.write(backup, previous);
+        fsys.write(destination, content);
+        fsys.delete(source);
+        return null;
+      },
       WriteAllText: (args) => { fsys.write(toStr(args[0]), toStr(args[1])); return null; },
       ReadAllText: (args) => fsys.read(toStr(args[0])),
       GetDirectoryName: (args) => {
