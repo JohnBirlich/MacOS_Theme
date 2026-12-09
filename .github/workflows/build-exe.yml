@@ -114,9 +114,12 @@ jobs:
           foreach ($a in @('-NoElevate', '-KeepOpen', '-Language', '')) { $psi.ArgumentList.Add($a) }
           $psi.UseShellExecute = $false
           $p = [System.Diagnostics.Process]::Start($psi)
+          Write-Host "started pid $($p.Id) at $((Get-Date).ToString('HH:mm:ss'))"
           # No WaitForInputIdle: the window may be behind a UAC dialog, which
           # never becomes "input idle". The marker exit is the signal.
           if (-not $p.WaitForExit(120000)) {
+            $kid = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $p.Id -and $_.ProcessName -like '*macOSify*' }
+            $kid | ForEach-Object { Write-Host "still running: $($_.Id) $($_.ProcessName) ex=$($_.HasExited)" }
             $p.Kill()
             Write-Host "::error title=packaged script check::the window process never exited"
             throw 'the window process never exited'

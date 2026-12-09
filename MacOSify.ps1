@@ -2670,7 +2670,7 @@ public static extern int SendMessage(System.IntPtr hWnd, int Msg, int wParam, in
         # anywhere earlier exits with something else. The short delay leaves the
         # form on screen long enough to be seen, then closes it.
         $closer = New-Object System.Windows.Forms.Timer
-        $closer.Interval = 2500
+        $closer.Interval = 4000
         $closer.Add_Tick({
             $closer.Stop()
             if ($null -ne $script:GuiForm) { $script:GuiForm.Close() }
