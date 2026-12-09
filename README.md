@@ -74,6 +74,11 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Language de
 Приложению нужен встроенный в Windows PowerShell 5.1 — он есть в любой
 Windows 10 и 11.
 
+Сборка не публикуется «на глаз». CI перед выкладыванием проверяет, что в exe
+лежит именно текущий скрипт, что это GUI-программа (а не консольная), что из неё
+извлекается наша иконка, и что приложение **строит окно и закрывает его** —
+командой `macOSify.exe -SelfTest`, которая ничего не меняет в системе.
+
 Вместе с `macOSify.exe` должны лежать папки `assets` (иконка и обои) и `lang`
 (языки): приложение ищет их рядом с собой.
 
@@ -361,6 +366,11 @@ The `.exe` is the same `MacOSify.ps1`, packaged with
 [ps2exe](https://github.com/MScholtes/PS2EXE): one code base, not a second
 implementation that can drift from the tested one. It needs the Windows
 PowerShell 5.1 that ships with Windows 10 and 11.
+
+Nothing is published on trust. Before uploading, CI checks that the exe contains
+the current script, that it is a GUI program rather than a console one, that our
+icon is in it, and that the app **builds a window and closes it** - with
+`macOSify.exe -SelfTest`, which changes nothing on the machine.
 
 Keep the `assets` folder (icon and wallpaper) and the `lang` folder next to
 `macOSify.exe`: the app looks for them beside itself.

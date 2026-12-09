@@ -12,6 +12,10 @@ around it.
 
 ### Added
 
+- **`macOSify.exe -SelfTest`**: builds the real window, closes it, and reports
+  each step to the console and to `%TEMP%\macosify-selftest.log`. Nothing is
+  applied and no elevation is requested - this is how CI, and a user chasing a
+  problem, can tell "the app runs" from "the app draws".
 - **`macOSify.exe`**, built in CI by `.github/workflows/build-exe.yml` with
   [ps2exe](https://github.com/MScholtes/PS2EXE): packaged `MacOSify.ps1` with an
   icon, no console window, `-x64`, `-RequireAdmin`. Every push to `main` builds
@@ -46,12 +50,25 @@ around it.
   16/32/48/128/256 px images, which caught ImageMagick writing every entry as
   256 px.
 
+### How the exe is proven in CI
+
+Five checks, each of which caught a real defect while this release was being
+built:
+
+1. the package builds at all (the first version did not: `$PSScriptRoot` is
+   empty inside a ps2exe package, and `Split-Path` on the command definition
+   threw "Illegal characters in path" before anything ran);
+2. `-extract` shows the exe contains the current script, not a stub;
+3. the PE subsystem is 2 - a GUI program, so no console window flashes;
+4. the icon resource can be extracted from the binary;
+5. `-SelfTest` builds the window, closes it and writes `ok window shown and
+   closed` - to a file, because a GUI-subsystem exe has no readable stdout and an
+   early failure would otherwise sit behind a modal message box.
+
 ### Not yet verified
 
-The exe is built and smoke-checked on `windows-latest` - `-Version` exits 0 and
-the window process stays alive - but it has not been run on a real Windows 10 or
-11 desktop, and no apply/restore has happened on one. Same caveat as before, in
-the README.
+The exe has not been run on a real Windows 10 or 11 desktop, and no
+apply/restore has happened on one. Same caveat as before, in the README.
 
 ## [1.3.7] - 2026-12-09
 
