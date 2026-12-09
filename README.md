@@ -190,6 +190,22 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Version
   и службы.
 * Отсутствие обоев, WebView2 или сети даёт лишь предупреждение.
 
+### Что пока не проверено
+
+Проект ещё **не проходил** полный цикл «применить → восстановить» на чистых
+Windows 10 и Windows 11 в виртуальных машинах. Проверено другое: набор тестов на
+интерпретаторе PowerShell и поддельном хосте (реестр, файлы, `winget` и Проводник
+в памяти), смок-тесты на настоящем Windows PowerShell в CI, а также сам разбор и
+упаковка скрипта. Это не то же самое, что реальная машина.
+
+Поэтому перед использованием на важной системе: сделайте снимок ВМ или точку
+восстановления и запускайте сначала на машине, которую не жалко. Режима
+«показать, что будет сделано, ничего не меняя» в программе нет, так что первый
+запуск должен быть на копии. Журнал `%LOCALAPPDATA%\macOSify\state.json` — это
+единственная запись о том, что именно нужно откатить; его стоит сохранить перед
+восстановлением. О любом расхождении с реальной машиной лучше сообщить issue: это
+самый ценный вид отчёта.
+
 ## Тесты
 
 В репозитории есть небольшой интерпретатор PowerShell (лексер, парсер, вычислитель)
@@ -430,6 +446,21 @@ The backup lives in `%LOCALAPPDATA%\macOSify` (`%APPDATA%`, `%TEMP%` and
   disable Defender, Windows Update or any service.
 * A missing wallpaper asset, a missing WebView2 runtime or no network only
   produce warnings.
+
+### What has not been tested yet
+
+The project has **not** been through a full apply/rollback cycle on clean Windows
+10 and Windows 11 virtual machines. What has been tested: the interpreter suite
+against a fake host (in-memory registry, file system, `winget` and Explorer), the
+smoke checks on real Windows PowerShell in CI, and the script's own parsing and
+packaging. That is not the same thing as a real machine.
+
+So before using it on a system you care about: take a VM snapshot or a restore
+point, and try it on a machine you can afford to lose first - there is no
+"show me what you would change" mode, so the first run belongs on a copy. Keep
+`%LOCALAPPDATA%\macOSify\state.json`: that file is the only record of what the
+restore has to undo. If a real machine behaves differently, an issue is the
+most valuable report you can file.
 
 ## Uninstall completely
 

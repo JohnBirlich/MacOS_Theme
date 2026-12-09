@@ -1056,6 +1056,40 @@ check('README documents installation, the options and the restore path', () => {
   }
 });
 
+check('no documentation command hardcodes a stale version', () => {
+  // The PUSH.md examples lagged behind twice (v1.3.1 and v1.3.3 in a v1.3.4
+  // tree), so the rule is now mechanical: inside a shell code block a version
+  // literal must be the current one - or, better, there must not be one.
+  const version = (SOURCE.match(/\$script:AppVersion\s*=\s*'([^']+)'/) || [])[1];
+  assert(version, 'AppVersion is not a literal any more - update this check');
+  for (const name of ['PUSH.md', 'README.md']) {
+    const text = fs.readFileSync(path.join(ROOT, name), 'utf8');
+    const blocks = text.match(/```[a-z]*\n[\s\S]*?```/g) || [];
+    for (const block of blocks) {
+      for (const literal of (block.match(/\b\d+\.\d+\.\d+\b/g) || [])) {
+        assertEqual(literal, version, `${name} runs a command for version ${literal}`);
+      }
+    }
+    assert(!/VER=\d/.test(text), `${name} still hardcodes VER= instead of reading it`);
+  }
+  const changelog = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
+  const newest = (changelog.match(/^## \[(\d+\.\d+\.\d+)\]/m) || [])[1];
+  assertEqual(newest, version, 'the newest CHANGELOG entry is the shipped version');
+});
+
+check('README says plainly that no real Windows VM has run the restore', () => {
+  // The release notes say it; the file people actually read first must too.
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  const ru = readme.slice(0, readme.indexOf('macOSify gives Windows'));
+  const en = readme.slice(readme.indexOf('macOSify gives Windows'));
+  assert(/не проверено|не проходил/i.test(ru), 'the Russian half has no such warning');
+  assert(/not been tested yet|has not been tested/i.test(en), 'the English half has no such warning');
+  for (const half of [ru, en]) {
+    assert(/Windows (10|11)/i.test(half), 'the warning must name the Windows versions');
+    assert(/virtual machine|виртуальн/i.test(half), 'the warning must say what was not run');
+  }
+});
+
 check('.gitignore keeps backups, logs and shortcuts out of git', () => {
   const ignore = fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8');
   for (const needle of ['state.json', 'activity.log', '*.lnk']) {
