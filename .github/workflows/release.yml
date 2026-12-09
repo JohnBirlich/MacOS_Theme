@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Attach the release assets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run the suite before publishing anything
+        run: node tests/run-tests.js
+
+      - name: Build the zip
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          OUT="macOSify-${TAG#v}.zip"
+          mkdir -p dist/macOSify
+          cp MacOSify.ps1 Launch.cmd Uninstall.cmd README.md CHANGELOG.md LICENSE dist/macOSify/
+          cp -r lang assets dist/macOSify/
+          (cd dist && zip -r "../$OUT" macOSify)
+          sha256sum "$OUT" > "$OUT.sha256"
+          echo "ASSET=$OUT" >> "$GITHUB_ENV"
+
+      - name: Upload to the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "macOSify ${TAG#v}" --generate-notes
+          gh release upload "$TAG" "$ASSET" "$ASSET.sha256" --clobber

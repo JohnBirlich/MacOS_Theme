@@ -690,7 +690,9 @@ class Interpreter {
       if (name === 'Count') return base.Count;
       if (name === 'Keys') return makePSArray(base.keys());
       if (name === 'Values') return makePSArray(base.entries.map(([, v]) => v));
-      throw new PSThrow(`Member '${name}' not found on object`);
+      // With Set-StrictMode -Version 2.0 a missing property of a JSON object
+      // reads as $null instead of throwing.
+      return null;
     }
     if (Array.isArray(base)) {
       const n = name.toLowerCase();
@@ -849,7 +851,10 @@ class Interpreter {
       name = toStr(nameNode.value);
     } else if (nameNode.type === 'varref') {
       const v = scope.get(nameNode.name);
-      if (v && v.__function === false) { /* not used */ }
+      if (typeof v === 'string' && this.host.runExternal) {
+        const argv = this.evalArguments(stage.args, scope);
+        return this.host.runExternal(v, Array.from(argv));
+      }
       if (typeof v === 'string') { name = v; }
       else if (v && v.__function) { return this.callFunction(v, stage.args, scope, hasInput ? pipelineInput : null); }
       else throw new PSThrow(`Cannot run $${nameNode.name} as a command`);
@@ -859,6 +864,10 @@ class Interpreter {
       const argList = this.evalArguments(stage.args, scope);
       if (typeof callable === 'function') return callable(...Array.from(argList));
       if (callable && callable.__scriptblock) return this.invokeScriptBlock(callable, Array.from(argList), scope);
+      // `& $winget.Source 'list' ...`: a path string is an executable.
+      if (typeof callable === 'string' && this.host.runExternal) {
+        return this.host.runExternal(callable, Array.from(argList));
+      }
       throw new PSThrow(`Command target is not callable (${nameNode.type})`);
     } else {
       throw new PSThrow(`Unsupported command form: ${nameNode.type}`);
@@ -887,6 +896,9 @@ class Interpreter {
   invokeCallable(value, args, scope) {
     if (typeof value === 'function') return value(...Array.from(args));
     if (value && value.__scriptblock) return this.invokeScriptBlock(value, Array.from(args), scope);
+    if (value && value.__external) {
+      return this.host.runExternal(value.__external, Array.from(args));
+    }
     throw new PSThrow('Command target is not callable');
   }
 
