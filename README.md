@@ -11,9 +11,13 @@ macOSify придаёт Windows 10 и 11 вид рабочего стола macO
 * Ничего не происходит, пока вы не нажмёте **«Применить тему»**.
 * Перед первой записью в реестр текущие обои и прежние значения всех
   затрагиваемых ключей сохраняются в `%LOCALAPPDATA%\macOSify\state.json`.
-* **«Вернуть Windows»** проигрывает этот файл в обратном порядке: пакеты
-  удаляются, значения реестра возвращаются с исходным типом, а те, которых
-  раньше не было, удаляются (а не обнуляются); обои возвращаются на место.
+* **«Вернуть Windows»** проигрывает этот файл в обратном порядке: удаляются
+  только те пакеты и файлы, которые создал macOSify, значения реестра
+  возвращаются с исходным типом, а те, которых раньше не было, удаляются (а не
+  обнуляются); обои возвращаются с исходного пути.
+* Если восстановление не удалось довести до конца, `state.json` **не
+  удаляется** — в нём остаётся список того, что ещё нужно откатить, а приложение
+  и командная строка честно сообщают о незавершённом восстановлении.
 
 ## Языки интерфейса
 
@@ -109,35 +113,52 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Version
 | `-Version` | Версия, адрес проекта и лицензия. Не требует повышения прав |
 | `-KeepOpen` | Ждать Enter перед закрытием (используется в `.cmd`) |
 | `-NoElevate` | Не пытаться перезапуститься с правами администратора |
-| `-NoRestorePoint` | Не создавать точку восстановления |
+| `-NoRestorePoint` | Не трогать точки восстановления (см. примечание ниже) |
 | `-NoExplorerRestart` | Не перезапускать Проводник в конце |
+| `-Merge` | Применить поверх существующей резервной копии, не теряя исходных значений |
 
-Коды выхода: `0` — успех, `2` — часть модулей с ошибкой, `1` — скрипт не смог
-запуститься.
+Коды выхода: `0` — успех, `1` — повышение прав отменено или скрипт не смог
+запуститься, `2` — часть модулей не применилась **или** восстановление не
+завершилось, `3` — применение отклонено, потому что уже есть активная резервная
+копия.
+
+Примечание к `-NoRestorePoint`: без этого ключа скрипт перед применением делает
+две вещи помимо темы — включает защиту системы на системном диске
+(`Enable-ComputerRestore`), если она была выключена, и создаёт точку
+восстановления (`Checkpoint-Computer`). `-NoRestorePoint` отключает обе.
 
 ## Восстановление Windows
 
 Запустите **`Uninstall.cmd`** (или `-Restore`). По порядку скрипт:
 
-1. удаляет пакеты, установленные macOSify;
+1. удаляет **только те** пакеты, которые установил сам (то, что было у вас
+   раньше, не трогается);
 2. вызывает `Revert`-хук модуля, если он есть (записанный пресет TranslucentTB
-   удаляется, ваш собственный конфиг остаётся нетронутым);
-3. удаляет ярлык с рабочего стола, если он создавался;
+   удаляется, ваш собственный `settings.json` остаётся нетронутым);
+3. удаляет ярлык с рабочего стола, **только если он был создан macOSify**;
 4. возвращает все отслеживаемые значения реестра — от новых к старым, с исходным
    типом (`DWord`, `String`, `Binary`, `MultiString`) — и удаляет те, которых
-   раньше не было;
+   раньше не было; после записи каждое значение перечитывается и сверяется;
 5. удаляет созданные им ключи реестра;
-6. возвращает исходные обои с прежним режимом подгонки;
-7. удаляет `state.json`.
+6. возвращает исходные обои: сначала по исходному пути, и только если файла уже
+   нет — из копии в папке состояния, с прежним режимом подгонки;
+7. удаляет `state.json` — **только если всё прошло без ошибок**.
 
-Повторное восстановление безопасно: второй запуск не находит резервную копию и
-ничего не делает. Копия лежит в `%LOCALAPPDATA%\macOSify`
-(запасные пути — `%APPDATA%`, `%TEMP%`, `~\.macOSify`).
+Если какой-то шаг не удался (winget занят, значение не записалось), `state.json`
+остаётся: в нём теперь записано только то, что осталось откатить. Скрипт сообщает
+о незавершённом восстановлении и выходит с кодом `2`. Повторный запуск
+восстановления доводит дело до конца.
+
+Копия лежит в `%LOCALAPPDATA%\macOSify` (запасные пути — `%APPDATA%`, `%TEMP%`,
+`~\.macOSify`).
 
 ## Безопасность
 
 * Перед первым изменением запрашивается точка восстановления системы (если не
   указан `-NoRestorePoint` или она отключена — тогда только предупреждение).
+* Повторное применение при активной резервной копии отклоняется: иначе исходные
+  значения были бы перезаписаны значениями темы и восстановление стало бы
+  бесполезным. Осознанно добавить изменения можно через `-Merge`.
 * Ошибка одного модуля не останавливает остальные; отчёт по каждому модулю.
 * Отказ от повышения прав завершает работу аккуратно, ничего не применяя
   наполовину.
@@ -159,8 +180,29 @@ node tests/run-tests.js
 Зависимостей нет. Покрыты преобразование цветов, разбор путей реестра, сравнение
 версий, каталог модулей, полное применение, устойчивость к ошибкам пакетов и
 отсутствию `winget`, круговой тест «применить → восстановить» (точное состояние
-реестра, типы значений, обои, пресет, ярлык, `state.json`), проверка обновлений,
-локализация (все шесть таблиц, совпадение ключей и плейсхолдеров) и упаковка репозитория.
+реестра, типы значений, обои, пресет, ярлык, `state.json`), отказ от повторного
+применения при активной копии, `-Merge`, восстановление, которое падает на
+середине, и оставленный им журнал, полный цикл «применить → отказ → восстановить»
+на каждом из шести языков, проверка обновлений, локализация (все шесть таблиц,
+совпадение ключей и плейсхолдеров) и упаковка репозитория.
+
+Число, которое печатает набор, — это число выполненных проверок; строкой ниже
+указано, сколько блоков `check()` в файле, потому что языковые блоки выполняются
+шесть раз.
+
+`tests/smoke.ps1` проверяет вторую половину — файл таким, каким его видит
+настоящий Windows PowerShell: он разбирается парсером, лежит в UTF-8 с BOM,
+при dot-sourcing определяются все функции, `-Version` возвращает 0, в каждой
+языковой таблице есть все ключи из `en.txt`, и каждый `T 'Key'` из скрипта
+существует в `en.txt`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tests\smoke.ps1
+```
+
+Оба набора гоняются в CI (`.github/workflows/ci.yml`): Node-набор — на Ubuntu и
+Windows с Node 18 и 22, смок-тесты — на Windows PowerShell 5.1 и PowerShell 7.
+Тег релиза собирает `macOSify-<версия>.zip` и SHA-256 и прикладывает их к релизу.
 
 ## Лицензия
 
@@ -185,9 +227,13 @@ way it was**.
 * Before the first registry write, the current wallpaper and the previous value
   of every value about to be touched are saved to
   `%LOCALAPPDATA%\macOSify\state.json`.
-* **Restore Windows** replays that file in reverse: packages are uninstalled,
-  registry values are written back with their original type, values that did
-  not exist are deleted (not zeroed), and the original wallpaper returns.
+* **Restore Windows** replays that file in reverse: only the packages and files
+  macOSify created are removed, registry values are written back with their
+  original type, values that did not exist are deleted (not zeroed), and the
+  original wallpaper returns from its own path.
+* If the restore cannot be finished, `state.json` is **not** deleted: it keeps
+  what is still left to undo, and both the window and the CLI say the restore
+  is incomplete instead of claiming success.
 
 ## Interface languages
 
@@ -283,28 +329,43 @@ powershell -ExecutionPolicy Bypass -File .\MacOSify.ps1 -Version
 | `-Version` | Print version, project URL and licence, then exit. Never elevates |
 | `-KeepOpen` | Wait for Enter before closing (used by the `.cmd` files) |
 | `-NoElevate` | Never try to re-launch elevated |
-| `-NoRestorePoint` | Skip the System Restore checkpoint (it is optional anyway) |
+| `-NoRestorePoint` | Touch neither System Restore nor the checkpoint (see below) |
 | `-NoExplorerRestart` | Leave Explorer running at the end |
+| `-Merge` | Apply on top of an existing backup without losing the originals |
 
-Exit codes: `0` success, `2` one or more modules failed, `1` the script could
-not start.
+Exit codes: `0` success, `1` elevation was refused or the script could not
+start, `2` one or more modules failed **or** the restore did not finish, `3` the
+apply was refused because a backup is already active.
+
+Note on `-NoRestorePoint`: without it the apply does two things beyond the
+theme - it turns System Restore on for the system drive
+(`Enable-ComputerRestore`) when it was off, and creates one checkpoint
+(`Checkpoint-Computer`). `-NoRestorePoint` skips both.
 
 ## Restoring Windows
 
 Run **`Uninstall.cmd`** (or `-Restore`). In order, it:
 
-1. uninstalls the packages macOSify installed,
+1. uninstalls **only the packages this app installed** (anything you already had
+   is left alone),
 2. runs each module's `Revert` hook, if it has one (the TranslucentTB preset
-   macOSify wrote is removed; a config you already had is left untouched),
-3. deletes the desktop shortcut, if one was created,
+   macOSify wrote is removed; a `settings.json` you already had is left
+   untouched),
+3. deletes the desktop shortcut **only if macOSify created it**,
 4. writes every tracked registry value back - newest first, with its original
-   type (`DWord`, `String`, `Binary`, `MultiString`) - and deletes the values
-   that did not exist before,
+   type (`DWord`, `String`, `Binary`, `MultiString`) - deletes the values that
+   did not exist before, and re-reads each one to verify the write,
 5. removes the registry keys it created,
-6. puts the original wallpaper back with the fit style it had,
-7. deletes `state.json`.
+6. puts the original wallpaper back: from the original path first, and only from
+   the copy in the state folder when that file is gone, with its old fit style,
+7. deletes `state.json` - **only when every step finished without an error**.
 
-Restoring twice is harmless: the second run finds no backup and does nothing.
+If a step fails (winget is busy, a value refuses to be written) `state.json`
+stays, rewritten to hold just what is still left to undo. The app reports an
+incomplete restore and exits with `2`; running the restore again finishes the
+job. Restoring twice is harmless: the second run finds no backup and does
+nothing.
+
 The backup lives in `%LOCALAPPDATA%\macOSify` (`%APPDATA%`, `%TEMP%` and
 `~\.macOSify` are used as fallbacks on locked-down machines).
 
@@ -312,6 +373,9 @@ The backup lives in `%LOCALAPPDATA%\macOSify` (`%APPDATA%`, `%TEMP%` and
 
 * A System Restore point is requested before the first change, unless you pass
   `-NoRestorePoint` or System Restore is disabled - both only produce a warning.
+* Applying again while a backup is active is refused, because the second run
+  would record the theme's own values as "the originals" and make the restore
+  useless. Use `-Merge` to add changes on purpose.
 * One failing module never stops the others; the app reports per module.
 * A declined elevation prompt exits cleanly instead of half-applying anything.
 * The app only writes under `HKCU`, plus `%LOCALAPPDATA%\macOSify` and the
@@ -340,8 +404,28 @@ There are no npm dependencies. A run covers colour conversion, registry path
 parsing, version comparison, the module catalogue, a full apply, resilience
 against failing packages and missing `winget`, the apply/restore round trip
 (exact registry state, value types, wallpaper, preset, shortcut, `state.json`),
-the update check, localisation (all six tables, key and placeholder parity) and
-the repository's own packaging.
+the refusal to re-apply over a live backup, `-Merge`, a restore that fails
+halfway and the journal it leaves behind, a full apply/guard/restore cycle in
+each of the six languages, the update check, localisation (all six tables, key
+and placeholder parity) and the repository's own packaging.
+
+The number the suite prints is the number of checks it executed; the line under
+it tells you how many `check()` blocks the file has, because the per-language
+ones run six times.
+
+`tests/smoke.ps1` covers the other half - the file as real Windows PowerShell
+sees it: it parses, it is UTF-8 with BOM, dot-sourcing defines every function,
+`-Version` exits 0, every language table has the keys `en.txt` has, and every
+`T 'Key'` in the script exists in `en.txt`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tests\smoke.ps1
+```
+
+Both suites run in CI (`.github/workflows/ci.yml`): the Node suite on Ubuntu and
+Windows with Node 18 and 22, and the smoke checks on Windows PowerShell 5.1 and
+PowerShell 7. Tagging a release builds `macOSify-<version>.zip` plus a SHA-256
+sum and attaches them to the release.
 
 ## Licence
 

@@ -4,6 +4,76 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-09
+
+A hardening release: every finding of the 1.2.0 audit, plus CI. No new features -
+the point is that a restore now does what the README always claimed.
+
+### Fixed
+
+- **A failed restore no longer throws the backup away.** `Invoke-Restore` used to
+  delete `state.json` unconditionally, so a restore that failed halfway (winget
+  busy, a registry value that could not be written) destroyed the only record of
+  the original settings. The journal is now deleted only when every step
+  verified clean; otherwise it is rewritten with just the leftovers, the run is
+  reported as incomplete, and both the CLI (exit code 2) and the window say so
+  instead of "Restore complete".
+- **Re-applying no longer overwrites the backup.** A second `-Apply` while a
+  journal was active reset the "original value" of every key to the theme's own
+  value, making a later restore a no-op. It is now refused (exit code 3, nothing
+  written); `-Merge` extends the existing journal and keeps the first record of
+  every value. The GUI asks before merging.
+- **TranslucentTB's `settings.json` is only deleted when macOSify created it.**
+  The revert used to remove the user's own configuration unconditionally. The
+  file is now journaled as created-by-us or left alone.
+- **`IsPackageInstalled` is used, not just defined.** A package the user already
+  had is no longer reinstalled and, more importantly, no longer queued for
+  uninstall by the restore. Only packages the theme actually installed are
+  recorded.
+- **The desktop shortcut is never overwritten or deleted.** If
+  `Desktop\macOSify.lnk` already exists the apply leaves it alone and the
+  restore does not touch it.
+- **`Restore-Wallpaper` prefers the user's original file** and uses the copy in
+  the state folder only when the original is gone (it used to be the other way
+  round, which left the wallpaper pointing into `%LOCALAPPDATA%`).
+- **`New-TrackedKey` is used:** a registry key the theme has to create is
+  journaled before it is created, so the restore removes it again instead of
+  leaving an empty key behind.
+- **A restore verifies its own registry writes.** A value that silently stays
+  wrong is reported as a leftover instead of counting as restored.
+- **`-Language` reaches the elevated child.** The UAC re-launch dropped every
+  switch that was not in its hard-coded list, so `-Language ru -Apply` used to
+  come back in the system language. `-Merge` was missing for the same reason.
+- **The elevated run is waited for.** `Start-Process -Verb RunAs` without `-Wait`
+  meant the launcher exited 0 while the elevated window was still working, and
+  its real exit code was lost.
+- **`Enable-ComputerRestore` is documented.** Creating the restore point also
+  turns System Restore on for the system drive when it was off; the help text
+  and the README now say so, and `-NoRestorePoint` skips both.
+
+### Added
+
+- **CI** (`.github/workflows/ci.yml`): the Node suite on Ubuntu and Windows with
+  Node 18 and 22, a UTF-8/no-BOM check on the language files, and
+  `tests/smoke.ps1` on real Windows PowerShell 5.1 and PowerShell 7 - parsing,
+  the BOM, dot-sourcing, `-Version`, every language table and every `T 'Key'` the
+  app uses.
+- **Release workflow** (`.github/workflows/release.yml`): tagging builds
+  `macOSify-<version>.zip` plus a SHA-256 sum and attaches both to the release.
+- A test host that models `winget` through the same path the app uses
+  (`& $winget.Source ...`), so "already installed" and "uninstall refused" are
+  actually exercised.
+- 22 new checks: the restore-refusal, `-Merge`, partial-restore and
+  leftover-journal scenarios, a silent registry no-op, the pre-existing package
+  and shortcut, the user's TranslucentTB config, a legacy state file, and a full
+  apply/guard/restore round trip in each of the six languages.
+
+### Removed
+
+- The 1.2.0 claim of "101 checks": the number printed by the suite is the number
+  of checks executed, and it is now printed next to the number of `check()`
+  blocks in the file, so the two can be compared.
+
 ## [1.2.0] - 2026-12-08
 
 ### Added
@@ -88,8 +158,9 @@ First public release.
   window appears so a slow or offline network never delays startup.
 - A dependency-free test harness (`node tests/run-tests.js`) with a PowerShell
   lexer, parser and evaluator plus an in-memory registry, file system, `winget`
-  and Explorer, covering 101 checks including an exact apply/restore round trip.
+  and Explorer, covering an exact apply/restore round trip.
 
+[1.3.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.0
 [1.2.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.2.0
 [1.1.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.1.0
 [1.0.0]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.0.0

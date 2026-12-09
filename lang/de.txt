@@ -50,7 +50,6 @@ Log.PowerToysInstalled=PowerToys installiert.
 Log.WindhawkInstalled=Windhawk installiert.
 Log.Started={0} v{1}
 Log.Selected=Ausgewählt: {0}
-Log.EarlierBackup=Es gibt bereits eine ältere Sicherung; sie wird ersetzt. Wenn Sie die letzte Anwendung rückgängig machen wollten, drücken Sie zuerst "Windows zurücksetzen".
 Log.CreatingRestorePoint=Systemwiederherstellungspunkt wird erstellt...
 Log.RestorePointCreated=Wiederherstellungspunkt erstellt.
 Log.NoRestorePoint=Kein Wiederherstellungspunkt ({0}). Es geht weiter - eine Sicherung in Dateien wird trotzdem angelegt.
@@ -64,7 +63,6 @@ Log.RestartingExplorer=Explorer wird neu gestartet, damit die Änderungen sichtb
 Log.ExplorerRestarted=Explorer neu gestartet.
 Log.ExplorerFailed=Explorer konnte nicht automatisch neu gestartet werden: {0}
 Log.FinishedAttention=Fertig; {0} Punkt(e) brauchen Aufmerksamkeit.
-Log.AllDone=Fertig. Willkommen in macOS.
 Log.Restoring=Windows wird zurückgesetzt...
 Log.NoBackup=Keine Sicherung gefunden - dieser Rechner wurde nicht mit macOSify angepasst, es gibt nichts rückgängig zu machen.
 Log.Uninstalling={0} wird deinstalliert
@@ -76,9 +74,25 @@ Log.ShortcutRemoveFailed=Die Verknüpfung konnte nicht entfernt werden: {0}
 Log.ValueRestoreFailed={0}\{1} konnte nicht wiederhergestellt werden: {2}
 Log.RegistryRestored=Registrierung wiederhergestellt: {0} Wert(e) zurückgeschrieben, {1} entfernt.
 Log.RestoreComplete=Wiederherstellung abgeschlossen. Abmelden oder Explorer neu starten, damit die Taskleiste zurückkehrt.
-Log.RevertKeptTranslucent=Die TranslucentTB-Einstellungen wurden nicht von macOSify erstellt; sie bleiben unverändert.
 
-# -------------------------------------------------------------- update check
+
+Log.ApplyRefused=Es ist noch eine Sicherung aktiv; ein erneutes Anwenden würde die Originalwerte überschreiben. Es wurde nichts geändert.
+Log.ApplyRefusedHint=Führen Sie zuerst "Windows zurücksetzen" aus oder starten Sie mit -Merge, um die neuen Anpassungen über der vorhandenen Sicherung ({0}) zu ergänzen.
+Log.PackagePresent={0} ist bereits installiert und wird nicht zum Entfernen vorgemerkt.
+Log.Finished=Fertig. Willkommen bei macOS.
+Log.ShortcutExists=Unter {0} existiert bereits eine Verknüpfung; sie bleibt unverändert.
+Log.WallpaperUsedBackup=Die ursprüngliche Hintergrunddatei fehlt; stattdessen wird die Kopie unter {0} verwendet.
+Log.LegacyState=Die Sicherung {0} stammt von einer älteren Version und enthält kein Journal für Dateien und Schlüssel; diese Schritte werden übersprungen.
+Log.FileRestoreFailed=Datei {0} konnte nicht wiederhergestellt werden: {1}
+Log.KeyKept=Der Registrierungsschlüssel {0} existiert weiterhin und bleibt unverändert.
+Log.StateSaveFailed=Die Sicherungsdatei konnte nicht geschrieben werden: {0}
+Log.RestorePartial=Die Wiederherstellung endete mit {0} Problem(en); die Sicherung bleibt erhalten, damit Sie sie erneut ausführen können.
+Log.RestorePartialHint=Die restlichen Einträge stehen weiterhin in {0}.
+Log.MergeJournal=Die frühere Sicherung bleibt erhalten, nur Neues wird ergänzt: {0} Wert(e), {1} Schlüssel.
+Cli.RestoreIncomplete=Die Wiederherstellung konnte nicht abgeschlossen werden ({0} Problem(e)). Die Sicherung bleibt erhalten - bitte erneut ausführen.
+Ui.RestoreIncomplete=Wiederherstellung unvollständig: {0} Problem(e) offen. Siehe Protokoll und erneut ausführen.
+Ui.ConfirmMerge=Es ist noch eine Sicherung aktiv. Behalten und die neuen Anpassungen darüberlegen? Wählen Sie Nein und führen Sie zuerst "Windows zurücksetzen" aus, um Ihre ursprünglichen Einstellungen zurückzubekommen.
+
 Update.None=Noch keine veröffentlichte Version gefunden.
 Update.Available=Version {0} ist verfügbar.
 Update.Current=Sie haben die neueste Version ({0}).

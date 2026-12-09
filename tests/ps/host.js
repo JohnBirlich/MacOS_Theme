@@ -137,10 +137,16 @@ function buildHost(options = {}) {
   const config = Object.assign({
     wingetAvailable: true,
     packageInstallFails: {},
+    packageUninstallFails: {},
+    // A package shows up as already installed (in `winget list`) or gets
+    // installed by us. Mutable: installing adds to it, uninstalling removes.
+    installedPackages: [],
     webView2: true,
     restorePointFails: false,
     desktopPath: 'C:\\Users\\tester\\Desktop',
     launchCmdExists: true,
+    elevationRefused: false,
+    elevationExitCode: 0,
   }, options.config || {});
   const release = options.release || { status: 'none' };
   const now = options.now || (() => new Date('2026-12-08T12:00:00Z'));
@@ -257,7 +263,10 @@ function buildHost(options = {}) {
         const args = b.named.argumentlist === undefined ? [] : (Array.isArray(b.named.argumentlist) ? b.named.argumentlist : [b.named.argumentlist]);
         if (b.named.verb === 'RunAs' || b.named.verb === 'runas') {
           calls.elevated = { file, args: args.map(toStr) };
-          return { ExitCode: 0 };
+          calls.elevatedWaited = b.named.wait === true;
+          if (config.elevationRefused) throw new PSThrow('The operation was canceled by the user.');
+          // A real elevated child runs to completion; -PassThru hands back the object.
+          return b.named.passthru ? { ExitCode: config.elevationExitCode, HasExited: true } : null;
         }
         if (file.toLowerCase().endsWith('winget.exe')) {
           const argv = args.map(toStr);
@@ -265,14 +274,23 @@ function buildHost(options = {}) {
             const pkgId = argv[argv.indexOf('--id') + 1];
             calls.packages.push(pkgId);
             if (config.packageInstallFails[pkgId]) return { ExitCode: config.packageInstallFails[pkgId] };
+            if (!config.installedPackages.includes(pkgId)) config.installedPackages.push(pkgId);
             return { ExitCode: 0 };
           }
           if (argv[0] === 'uninstall') {
             const pkgId = argv[argv.indexOf('--id') + 1];
             calls.uninstalled.push(pkgId);
+            if (config.packageUninstallFails[pkgId]) return { ExitCode: config.packageUninstallFails[pkgId] };
+            config.installedPackages = config.installedPackages.filter((p) => p !== pkgId);
             return { ExitCode: 0 };
           }
-          if (argv[0] === 'list') return { ExitCode: 0 };
+          if (argv[0] === 'list') {
+            // Real `winget list` prints a table; one line per installed id.
+            if (!config.installedPackages.includes(argv[argv.indexOf('--id') + 1])) {
+              return { ExitCode: 1, Output: 'No installed package found matching input criteria.' };
+            }
+            return { ExitCode: 0, Output: `Name  Id  Version\nApp  ${argv[argv.indexOf('--id') + 1]}  1.0` };
+          }
         }
         if (file.toLowerCase().endsWith('explorer.exe')) {
           calls.explorerRestarts++;
@@ -534,6 +552,44 @@ function buildHost(options = {}) {
     config,
     cmdlets: commands,
     statics,
+
+    // `& $winget.Source 'list' ...` - a real external process. Only the one
+    // executable the app drives (winget) needs modelling; anything else is a
+    // mistake the tests should see.
+    runExternal(file, args) {
+      const name = String(file || '').toLowerCase();
+      const argv = Array.from(args || []).map(toStr);
+      if (!name.endsWith('winget.exe')) {
+        throw new PSThrow(`External process ${file} is not implemented by the test host`);
+      }
+      const idAt = argv.indexOf('--id');
+      const pkgId = idAt >= 0 ? argv[idAt + 1] : '';
+      if (argv[0] === 'list') {
+        calls.packageQueries = calls.packageQueries || [];
+        calls.packageQueries.push(pkgId);
+        if (!config.wingetAvailable) return [];
+        if (!config.installedPackages.includes(pkgId)) return [];
+        return [
+          'Name                         Id                       Version',
+          '-------------------------------------------------------------',
+          `Some App                     ${pkgId}    1.0.0`,
+        ];
+      }
+      if (argv[0] === 'install') {
+        calls.packages.push(pkgId);
+        if (config.packageInstallFails[pkgId]) {
+          throw new PSThrow(`winget failed for ${pkgId} (exit code ${config.packageInstallFails[pkgId]}).`);
+        }
+        if (!config.installedPackages.includes(pkgId)) config.installedPackages.push(pkgId);
+        return [];
+      }
+      if (argv[0] === 'uninstall') {
+        calls.uninstalled.push(pkgId);
+        config.installedPackages = config.installedPackages.filter((p) => p !== pkgId);
+        return [];
+      }
+      return [];
+    },
 
     staticCall(interp, typeName, name, args) {
       const key = normalizeTypeName(typeName);

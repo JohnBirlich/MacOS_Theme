@@ -50,7 +50,6 @@ Log.PowerToysInstalled=PowerToys をインストールしました。
 Log.WindhawkInstalled=Windhawk をインストールしました。
 Log.Started={0} v{1}
 Log.Selected=選択: {0}
-Log.EarlierBackup=以前のバックアップが存在するため上書きされます。直前の適用を取り消したい場合は、先に「Windows を元に戻す」を実行してください。
 Log.CreatingRestorePoint=システムの復元ポイントを作成しています…
 Log.RestorePointCreated=復元ポイントを作成しました。
 Log.NoRestorePoint=復元ポイントを作成できませんでした（{0}）。続行します。ファイルへのバックアップは作成されます。
@@ -64,7 +63,6 @@ Log.RestartingExplorer=変更を反映するためエクスプローラーを再
 Log.ExplorerRestarted=エクスプローラーを再起動しました。
 Log.ExplorerFailed=エクスプローラーを自動で再起動できませんでした: {0}
 Log.FinishedAttention=完了しましたが、{0} 件の確認が必要です。
-Log.AllDone=完了しました。macOS へようこそ。
 Log.Restoring=Windows を元に戻しています…
 Log.NoBackup=バックアップが見つかりません。この PC は macOSify で設定されていないため、元に戻すものはありません。
 Log.Uninstalling={0} をアンインストールしています
@@ -76,9 +74,25 @@ Log.ShortcutRemoveFailed=ショートカットを削除できませんでした:
 Log.ValueRestoreFailed={0}\{1} を復元できませんでした: {2}
 Log.RegistryRestored=レジストリを復元しました: {0} 個の値を書き戻し、{1} 個を削除しました。
 Log.RestoreComplete=復元が完了しました。サインアウトするかエクスプローラーを再起動するとタスクバーが戻ります。
-Log.RevertKeptTranslucent=TranslucentTB の設定は macOSify が作成したものではないため、そのままにします。
 
-# -------------------------------------------------------------- update check
+
+Log.ApplyRefused=有効なバックアップが残っているため、再適用すると元の値が上書きされます。何も変更していません。
+Log.ApplyRefusedHint=まず「Windows を元に戻す」を実行するか、-Merge を付けて既存のバックアップ（{0}）に追加してください。
+Log.PackagePresent={0} は既にインストール済みのため、削除対象に含めません。
+Log.Finished=完了しました。macOS へようこそ。
+Log.ShortcutExists={0} に既にショートカットがあるため、そのままにします。
+Log.WallpaperUsedBackup=元の壁紙ファイルが見つからないため、コピー {0} を使用します。
+Log.LegacyState={0} のバックアップは古いバージョンで作成され、ファイルとキーの記録がありません。これらの手順は省略します。
+Log.FileRestoreFailed=ファイル {0} を復元できませんでした: {1}
+Log.KeyKept=レジストリキー {0} は残っているため、そのままにしました。
+Log.StateSaveFailed=バックアップファイルを書き込めませんでした: {0}
+Log.RestorePartial=復元は {0} 件の問題で終了しました。バックアップは保持しているので、もう一度実行できます。
+Log.RestorePartialHint=残りの項目は {0} に記録されています。
+Log.MergeJournal=以前のバックアップを保持し、新しい変更だけを追加します: 値 {0} 件、キー {1} 件。
+Cli.RestoreIncomplete=復元を完了できませんでした（問題 {0} 件）。バックアップは保持されています。もう一度実行してください。
+Ui.RestoreIncomplete=復元未完了: 残り {0} 件。ログを確認して再度実行してください。
+Ui.ConfirmMerge=有効なバックアップが残っています。保持したまま新しい変更を追加しますか？元の設定に戻すには「いいえ」を選び、先に「Windows を元に戻す」を実行してください。
+
 Update.None=公開されたリリースはまだありません。
 Update.Available=バージョン {0} が利用可能です。
 Update.Current=最新バージョンです（{0}）。

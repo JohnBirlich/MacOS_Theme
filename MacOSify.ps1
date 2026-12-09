@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     macOSify - give Windows 10/11 a macOS look, and take it back off again.
@@ -9,15 +9,19 @@
     everything.
 
     Nothing is changed until you press "Apply theme". Before any change, the
-    current wallpaper and every registry value about to be touched are written
-    to %LOCALAPPDATA%\macOSify\state.json, and "Restore Windows" replays that
-    file in reverse.
+    current wallpaper, every registry value about to be touched, and every file
+    the theme creates or replaces are written to %LOCALAPPDATA%\macOSify\
+    state.json, and "Restore Windows" replays that journal in reverse.
+    state.json is deleted only when a restore finished without errors; after a
+    partial restore it stays behind with the leftovers, so restore can be run
+    again.
 
 .PARAMETER Apply
     Run headless with the default module set (no GUI).
 
 .PARAMETER Restore
-    Undo the last apply and exit.
+    Undo the last apply and exit. Exits with 2 when the restore could not be
+    completed and state.json was kept for another attempt.
 
 .PARAMETER Only
     Comma separated module ids used with -Apply. Defaults to the default set.
@@ -33,10 +37,19 @@
     Never try to re-launch elevated.
 
 .PARAMETER NoRestorePoint
-    Skip System Restore point creation.
+    Skip System Restore point creation. Without this switch the apply does two
+    things beyond the theme itself: it enables System Restore on the system
+    drive when it was off (Enable-ComputerRestore) and then creates one
+    checkpoint (Checkpoint-Computer). Use -NoRestorePoint if you do not want
+    either side effect.
 
 .PARAMETER NoExplorerRestart
     Do not restart Explorer at the end.
+
+.PARAMETER Merge
+    Apply on top of an existing state.json instead of refusing. Every recorded
+    original is kept, so a later restore still returns the pre-theme state;
+    only genuinely new values, keys, files and packages are added.
 
 .PARAMETER Language
     Interface language: en, ru, de, zh, ja or ko. Uses the file lang\<code>.txt
@@ -69,6 +82,7 @@ param(
     [switch]$NoElevate,
     [switch]$NoRestorePoint,
     [switch]$NoExplorerRestart,
+    [switch]$Merge,
     [string]$Language = ''
 )
 
@@ -80,7 +94,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:AppName     = 'macOSify'
-$script:AppVersion  = '1.2.0'
+$script:AppVersion  = '1.3.0'
 $script:ProjectUrl  = 'https://github.com/JohnBirlich/MacOS_Theme'
 $script:IssuesUrl   = 'https://github.com/JohnBirlich/MacOS_Theme/issues/new/choose'
 $script:ReleasesApi = 'https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest'
@@ -94,8 +108,13 @@ $script:BackedValues    = New-Object System.Collections.ArrayList
 $script:BackedKeys      = New-Object System.Collections.ArrayList
 $script:AppliedModules  = New-Object System.Collections.ArrayList
 $script:AppliedPackages = New-Object System.Collections.ArrayList
+$script:BackedFiles     = New-Object System.Collections.ArrayList
 $script:CreatedShortcut = $null
+$script:ShortcutExisted = $false
+$script:WallpaperInfo   = $null
+$script:OriginalState   = $null
 $script:Options         = @{ SkipPackages = $false; TrackWrites = $true }
+$script:StateVersion    = 2
 
 # ---------------------------------------------------------------------------
 # Localisation (English, Russian, German, Chinese, Japanese, Korean)
@@ -542,6 +561,9 @@ function New-NativeRegistry {
         EnsureKey = {
             param($Key)
             if (Test-RegKey -Key $Key) { return }
+            # Remember the key BEFORE creating it: a restore that runs after a
+            # partial apply must still know this key was not there before.
+            Add-BackedKey -Key $Key
             $k = Open-RegistryKey -Path $Key -Writable -Create
             if ($k) { $k.Dispose() }
         }
@@ -617,6 +639,7 @@ function ConvertFrom-StoredValue {
 }
 
 function Get-BackedValueEntry {
+    <# The FIRST recorded state for a value id - after that it is never overwritten. #>
     param([string]$Id)
     foreach ($entry in $script:BackedValues) {
         if ($entry.Id -eq $Id) { return $entry }
@@ -624,11 +647,55 @@ function Get-BackedValueEntry {
     return $null
 }
 
+function Add-BackedKey {
+    <#
+        Remember that a registry key did not exist before we touched it, so a
+        restore can delete it again. Idempotent: a key is recorded once.
+    #>
+    param([Parameter(Mandatory)][string]$Key)
+
+    if (-not $script:Options.TrackWrites) { return }
+    foreach ($k in $script:BackedKeys) {
+        if ($k.Key -eq $Key) { return }
+    }
+    [void]$script:BackedKeys.Add([ordered]@{ Key = $Key; Existed = $false })
+}
+
+function Restore-BackedValue {
+    <#
+        Put one value back to the state recorded in the journal. Shared by the
+        restore run and by its verification pass, so both agree on what
+        "restored" means.
+    #>
+    param($Entry)
+
+    if ($Entry.Existed) {
+        $value = ConvertFrom-StoredValue -Kind ([string]$Entry.Kind) -Value $Entry.Value
+        Set-RegValue -Key $Entry.Key -Name $Entry.Name -Kind ([string]$Entry.Kind) -Value $value
+        return $true
+    }
+    Remove-RegValue -Key $Entry.Key -Name $Entry.Name
+    return $false
+}
+
+function Test-BackedValue {
+    <# $true when the registry already matches the recorded original state. #>
+    param($Entry)
+
+    $current = Get-RegValue -Key $Entry.Key -Name $Entry.Name
+    if (-not $Entry.Existed) { return ($null -eq $current) }
+    if ($null -eq $current) { return $false }
+    $stored = ConvertTo-StoredValue -Kind ([string]$current.Kind) -Value $current.Value
+    if ([string]$current.Kind -ne [string]$Entry.Kind) { return $false }
+    return ($stored -eq $Entry.Value)
+}
+
 function Set-TrackedValue {
     <#
-        Write a registry value, recording its previous state exactly once.
-        Existed = $false means restore must delete the value again, not write a
-        made-up default.
+        Write a registry value, recording its previous state exactly once. The
+        first write wins: a second Apply must not turn the theme's own value into
+        the "original" one. Existed = $false means restore deletes the value
+        again instead of writing a made-up default.
     #>
     [CmdletBinding()]
     param(
@@ -657,7 +724,12 @@ function Set-TrackedValue {
         [void]$script:BackedValues.Add($entry)
     }
 
-    Set-RegValue -Key $Key -Name $Name -Kind $Kind -Value $Value
+    # Creating a key that was not there is a tracked change in its own right.
+    if ($script:Options.TrackWrites -and -not (Test-RegKey -Key $Key)) {
+        Add-BackedKey -Key $Key
+    }
+
+    Set-RegValue -Key $Key -Name $Name -Kind ([string]$Kind) -Value $Value
 }
 
 function Remove-TrackedValue {
@@ -690,14 +762,78 @@ function New-TrackedKey {
     param([Parameter(Mandatory)][string]$Key)
 
     if (Test-RegKey -Key $Key) { return }
-    if ($script:Options.TrackWrites) {
-        $known = $false
-        foreach ($k in $script:BackedKeys) {
-            if ($k.Key -eq $Key) { $known = $true; break }
-        }
-        if (-not $known) { [void]$script:BackedKeys.Add([ordered]@{ Key = $Key; Existed = $false }) }
-    }
+    Add-BackedKey -Key $Key
     & $script:Registry.EnsureKey $Key
+}
+
+function Add-BackedFile {
+    <#
+        Journal a file whose content we are about to replace or delete, so a
+        restore can put back exactly what was there: Existed, Content (base64)
+        and the saved copy under backup\files.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Content,
+        [string]$SavedPath = ''
+    )
+
+    if (-not $script:Options.TrackWrites) { return }
+    foreach ($f in $script:BackedFiles) {
+        if ($f.Path -eq $Path) { return }
+    }
+    [void]$script:BackedFiles.Add([ordered]@{
+        Path      = $Path
+        Existed   = $true
+        Content   = [Convert]::ToBase64String([byte[]][System.Text.Encoding]::UTF8.GetBytes([string]$Content))
+        SavedPath = $SavedPath
+    })
+}
+
+function Add-CreatedFile {
+    <# Journal a file that did not exist before us, so restore deletes it again. #>
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not $script:Options.TrackWrites) { return }
+    foreach ($f in $script:BackedFiles) {
+        if ($f.Path -eq $Path) { return }
+    }
+    [void]$script:BackedFiles.Add([ordered]@{ Path = $Path; Existed = $false; Content = $null })
+}
+
+function Restore-BackedFile {
+    <# Put one journalled file back: rewrite the old content, or delete ours. #>
+    param($Entry)
+
+    if ($Entry.Existed) {
+        if ([string]::IsNullOrEmpty([string]$Entry.Content)) { return $false }
+        $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$Entry.Content))
+        $dir = [System.IO.Path]::GetDirectoryName([string]$Entry.Path)
+        if ($dir) {
+            try { Ensure-Directory $dir } catch { }
+        }
+        [System.IO.File]::WriteAllText([string]$Entry.Path, $text, (New-Object System.Text.UTF8Encoding($false)))
+        return $true
+    }
+    if (Test-Path -LiteralPath $Entry.Path) { Remove-Item -LiteralPath $Entry.Path -Force -ErrorAction SilentlyContinue }
+    return $false
+}
+
+function Install-TrackedPackage {
+    <#
+        Install a package only when it is missing, and record it only when we
+        were the ones who installed it. A package the user already had must
+        never end up on the uninstall list.
+    #>
+    param([Parameter(Mandatory)][string]$PackageId)
+
+    if (& $script:System.IsPackageInstalled $PackageId) {
+        Write-Log (T 'Log.PackagePresent' -Value $PackageId) -Level Info
+        return $false
+    }
+    & $script:System.InstallPackage $PackageId
+    if ($script:Options.TrackWrites) { [void]$script:AppliedPackages.Add($PackageId) }
+    return $true
 }
 
 # ---------------------------------------------------------------------------
@@ -906,11 +1042,14 @@ function Restore-Wallpaper {
 
     if ($null -eq $Wallpaper) { return $false }
 
+    # The user's own file wins: the copy in our state dir is only a fallback,
+    # because it is the fallback that may still exist after the original moved.
     $source = $null
-    if ($Wallpaper.BackupPath -and (& $script:System.FileExists $Wallpaper.BackupPath)) {
-        $source = $Wallpaper.BackupPath
-    } elseif ($Wallpaper.OriginalPath -and (& $script:System.FileExists $Wallpaper.OriginalPath)) {
+    if ($Wallpaper.OriginalPath -and (& $script:System.FileExists $Wallpaper.OriginalPath)) {
         $source = $Wallpaper.OriginalPath
+    } elseif ($Wallpaper.BackupPath -and (& $script:System.FileExists $Wallpaper.BackupPath)) {
+        $source = $Wallpaper.BackupPath
+        Write-Log (T 'Log.WallpaperUsedBackup' -Value $source) -Level Warn
     }
 
     if (-not $source) {
@@ -1043,8 +1182,7 @@ function Get-Modules {
                 if ($script:Options.SkipPackages) {
                     Write-Log (T 'Log.PackagesDisabled') -Level Warn
                 } else {
-                    & $script:System.InstallPackage 'Seelen.SeelenUI'
-                    [void]$script:AppliedPackages.Add('Seelen.SeelenUI')
+                    $null = Install-TrackedPackage -PackageId 'Seelen.SeelenUI'
                     Write-Log (T 'Log.SeelenInstalled') -Level Ok
                 }
                 Write-Log (T 'Log.SeelenHint') -Level Warn
@@ -1062,8 +1200,7 @@ function Get-Modules {
                 if ($script:Options.SkipPackages) {
                     Write-Log (T 'Log.PackagesDisabled') -Level Warn
                 } else {
-                    & $script:System.InstallPackage 'TranslucentTB.TranslucentTB'
-                    [void]$script:AppliedPackages.Add('TranslucentTB.TranslucentTB')
+                    $null = Install-TrackedPackage -PackageId 'TranslucentTB.TranslucentTB'
                     Write-Log (T 'Log.TranslucentInstalled') -Level Ok
                 }
 
@@ -1079,12 +1216,26 @@ function Get-Modules {
                         maximized_window_appearance = [ordered]@{ enabled = $true; accent = 'acrylic'; color = '#00000000' }
                         start_opened_appearance     = [ordered]@{ enabled = $true; accent = 'acrylic'; color = '#00000000' }
                     }
-                    [System.IO.File]::WriteAllText($cfg, ($preset | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+                    $json = $preset | ConvertTo-Json -Depth 5
+                    # Journalled as "created by us": revert deletes it, and a
+                    # user file that appears later is never touched.
+                    Add-CreatedFile -Path $cfg
+                    [System.IO.File]::WriteAllText($cfg, $json, (New-Object System.Text.UTF8Encoding($false)))
                     Write-Log (T 'Log.TranslucentPreset') -Level Ok
                 }
             }
             Revert   = {
+                # settings.json is only removed when this script created it; the
+                # user's own configuration is left exactly as it is.
                 $cfg = Join-Path (Get-AppDataRoot) 'TranslucentTB\settings.json'
+                $ours = $false
+                foreach ($f in $script:BackedFiles) {
+                    if ($f.Path -eq $cfg -and -not $f.Existed) { $ours = $true }
+                }
+                if (-not $ours) {
+                    if (Test-Path -LiteralPath $cfg) { Write-Log (T 'Log.TranslucentKept') -Level Info }
+                    return
+                }
                 if (Test-Path -LiteralPath $cfg) { Remove-Item -LiteralPath $cfg -Force -ErrorAction SilentlyContinue }
             }
         }
@@ -1099,8 +1250,7 @@ function Get-Modules {
                 if ($script:Options.SkipPackages) {
                     Write-Log (T 'Log.PackagesDisabled') -Level Warn
                 } else {
-                    & $script:System.InstallPackage 'MicaForEveryone.MicaForEveryone'
-                    [void]$script:AppliedPackages.Add('MicaForEveryone.MicaForEveryone')
+                    $null = Install-TrackedPackage -PackageId 'MicaForEveryone.MicaForEveryone'
                     Write-Log (T 'Log.MicaInstalled') -Level Ok
                 }
                 Write-Log (T 'Log.MicaHint') -Level Warn
@@ -1118,8 +1268,7 @@ function Get-Modules {
                 if ($script:Options.SkipPackages) {
                     Write-Log (T 'Log.PackagesDisabled') -Level Warn
                 } else {
-                    & $script:System.InstallPackage 'Microsoft.PowerToys'
-                    [void]$script:AppliedPackages.Add('Microsoft.PowerToys')
+                    $null = Install-TrackedPackage -PackageId 'Microsoft.PowerToys'
                     Write-Log (T 'Log.PowerToysInstalled') -Level Ok
                 }
             }
@@ -1136,8 +1285,7 @@ function Get-Modules {
                 if ($script:Options.SkipPackages) {
                     Write-Log (T 'Log.PackagesDisabled') -Level Warn
                 } else {
-                    & $script:System.InstallPackage 'RamenSoftware.Windhawk'
-                    [void]$script:AppliedPackages.Add('RamenSoftware.Windhawk')
+                    $null = Install-TrackedPackage -PackageId 'RamenSoftware.Windhawk'
                     Write-Log (T 'Log.WindhawkInstalled') -Level Ok
                 }
             }
@@ -1191,30 +1339,78 @@ function Resolve-ModuleIds {
 # ---------------------------------------------------------------------------
 
 function Invoke-Apply {
-    <# Apply the selected modules. One failing module never stops the others. #>
+    <#
+        Apply the selected modules. One failing module never stops the others.
+
+        The journal of originals (values, keys, files, packages) is written to
+        state.json. Re-applying while such a journal exists would overwrite the
+        originals with the theme's own values, so that is refused unless -Merge
+        is given - then the existing journal is kept and only extended.
+    #>
     [CmdletBinding()]
     param(
         [string[]]$ModuleIds,
         [switch]$SkipRestorePoint,
         [switch]$SkipExplorerRestart,
-        [bool]$CreateDesktopShortcut = $false
+        [bool]$CreateDesktopShortcut = $false,
+        [switch]$Merge
     )
 
     $started = Get-Date
     if (-not $ModuleIds -or $ModuleIds.Count -eq 0) { $ModuleIds = Get-DefaultModuleIds }
 
-    $script:BackedValues    = New-Object System.Collections.ArrayList
-    $script:BackedKeys      = New-Object System.Collections.ArrayList
-    $script:AppliedModules  = New-Object System.Collections.ArrayList
-    $script:AppliedPackages = New-Object System.Collections.ArrayList
-    $script:CreatedShortcut = $null
+    $existing = Get-SavedState
+    $hasJournal = $false
+    if ($null -ne $existing) {
+        if ($null -ne $existing.Values -and @($existing.Values).Count -gt 0) { $hasJournal = $true }
+        if ($null -ne $existing.Keys -and @($existing.Keys).Count -gt 0) { $hasJournal = $true }
+        if ($null -ne $existing.Files -and @($existing.Files).Count -gt 0) { $hasJournal = $true }
+    }
+
+    if ($hasJournal -and -not $Merge) {
+        # Refusing is the only honest option: writing on top of the journal
+        # would turn "the user's original value" into "our theme value".
+        Write-Log (T 'Log.ApplyRefused') -Level Error
+        Write-Log (T 'Log.ApplyRefusedHint' -Value $script:StateFile) -Level Warn
+        return @{
+            Applied = @()
+            Failed  = 0
+            Blocked = $true
+            Modules = @()
+            Results = @()
+            State   = $existing
+            Elapsed = ((Get-Date) - $started)
+        }
+    }
+
+    if ($hasJournal) {
+        # -Merge: keep every recorded original, start empty only where there is
+        # no state yet, and never drop a package we installed earlier.
+        $script:BackedValues    = New-Object System.Collections.ArrayList
+        foreach ($v in @($existing.Values)) { [void]$script:BackedValues.Add($v) }
+        $script:BackedKeys      = New-Object System.Collections.ArrayList
+        foreach ($k in @($existing.Keys)) { [void]$script:BackedKeys.Add($k) }
+        $script:BackedFiles     = New-Object System.Collections.ArrayList
+        foreach ($f in @($existing.Files)) { [void]$script:BackedFiles.Add($f) }
+        $script:AppliedPackages = New-Object System.Collections.ArrayList
+        foreach ($p in @($existing.Packages)) { [void]$script:AppliedPackages.Add($p) }
+        $script:AppliedModules  = New-Object System.Collections.ArrayList
+        foreach ($m in @($existing.Modules)) { [void]$script:AppliedModules.Add($m) }
+        $script:WallpaperInfo   = $existing.Wallpaper
+        $script:CreatedShortcut = $existing.Shortcut
+        Write-Log (T 'Log.MergeJournal' -Value @(@($script:BackedValues).Count, @($script:BackedKeys).Count)) -Level Warn
+    } else {
+        $script:BackedValues    = New-Object System.Collections.ArrayList
+        $script:BackedKeys      = New-Object System.Collections.ArrayList
+        $script:BackedFiles     = New-Object System.Collections.ArrayList
+        $script:AppliedModules  = New-Object System.Collections.ArrayList
+        $script:AppliedPackages = New-Object System.Collections.ArrayList
+        $script:WallpaperInfo   = $null
+        $script:CreatedShortcut = $null
+    }
 
     Write-Log (T 'Log.Started' -Value @($script:AppName, $script:AppVersion)) -Level Step
     Write-Log (T 'Log.Selected' -Value ($ModuleIds -join ', ')) -Level Info
-
-    if ($null -ne (Get-SavedState)) {
-        Write-Log (T 'Log.EarlierBackup') -Level Warn
-    }
 
     if (-not $SkipRestorePoint) {
         Write-Log (T 'Log.CreatingRestorePoint') -Level Step
@@ -1227,7 +1423,13 @@ function Invoke-Apply {
     }
 
     Write-Log (T 'Log.BackingUp') -Level Step
-    $wallpaper = Backup-Wallpaper
+    if ($null -ne $script:WallpaperInfo) {
+        # Keep the original one: it is the state a restore has to return to.
+        $wallpaper = $script:WallpaperInfo
+    } else {
+        $wallpaper = Backup-Wallpaper
+        $script:WallpaperInfo = $wallpaper
+    }
 
     $results = @()
     foreach ($id in $ModuleIds) {
@@ -1245,9 +1447,12 @@ function Invoke-Apply {
                 }
             }
             $null = & $module.Apply
-            [void]$script:AppliedModules.Add($id)
+            if (@($script:AppliedModules) -notcontains $id) { [void]$script:AppliedModules.Add($id) }
             $results += @{ Id = $id; Status = 'ok'; Message = '' }
         } catch {
+            # A module that threw may still have changed the system: keep it in
+            # the journal so the restore undoes whatever it managed to do.
+            if (@($script:AppliedModules) -notcontains $id) { [void]$script:AppliedModules.Add($id) }
             $message = $_.Exception.Message
             Write-Log (T 'Log.ModuleFailed' -Value @($module.Title, $message)) -Level Error
             $results += @{ Id = $id; Status = 'failed'; Message = $message }
@@ -1259,7 +1464,10 @@ function Invoke-Apply {
             $desktop = & $script:System.GetDesktopPath
             $lnk = Join-Path $desktop ("{0}.lnk" -f $script:AppName)
             $target = Join-Path $script:ScriptRoot 'Launch.cmd'
-            if (& $script:System.FileExists $target) {
+            if (& $script:System.FileExists $lnk) {
+                # Never overwrite a shortcut the user made themselves.
+                Write-Log (T 'Log.ShortcutExists' -Value $lnk) -Level Warn
+            } elseif (& $script:System.FileExists $target) {
                 $null = & $script:System.CreateShortcut $lnk $target '' '' "$script:AppName - macOS look for Windows"
                 $script:CreatedShortcut = $lnk
                 Write-Log (T 'Log.ShortcutCreated' -Value $lnk) -Level Ok
@@ -1274,12 +1482,14 @@ function Invoke-Apply {
     $state = [ordered]@{
         App       = $script:AppName
         Version   = $script:AppVersion
+        StateVer  = $script:StateVersion
         AppliedAt = $started.ToString('o')
         Modules   = @($script:AppliedModules)
         Packages  = @($script:AppliedPackages)
         Wallpaper = $wallpaper
         Values    = @($script:BackedValues)
         Keys      = @($script:BackedKeys)
+        Files     = @($script:BackedFiles)
         Shortcut  = $script:CreatedShortcut
     }
     Save-State -State $state
@@ -1298,12 +1508,16 @@ function Invoke-Apply {
     if ($failed.Count -gt 0) {
         Write-Log (T 'Log.FinishedAttention' -Value $failed.Count) -Level Warn
     } else {
-        Write-Log (T 'Log.AllDone') -Level Ok
+        Write-Log (T 'Log.Finished') -Level Ok
     }
 
     return @{
-        Modules = $results
+        Applied = @($results | Where-Object { $_.Status -eq 'ok' } | ForEach-Object { $_.Id })
         Failed  = $failed.Count
+        Blocked = $false
+        # Modules is the historical name for the same list; both are kept.
+        Modules = $results
+        Results = $results
         State   = $state
         Elapsed = ((Get-Date) - $started)
     }
@@ -1315,9 +1529,13 @@ function Invoke-Apply {
 
 function Invoke-Restore {
     <#
-        Undo Invoke-Apply: uninstall packages, undo module side effects, restore
-        the wallpaper, then write the backed-up registry values back in reverse
-        order and delete keys we created.
+        Undo Invoke-Apply: uninstall the packages we installed, undo module side
+        effects, delete files and shortcuts we created, write the journaled
+        registry originals back and drop the keys we created.
+
+        The journal is only thrown away when every step verified clean. If
+        anything failed, state.json stays (with the leftovers marked) so the user
+        can run restore again - and the caller gets a non-zero result.
     #>
     [CmdletBinding()]
     param()
@@ -1326,8 +1544,13 @@ function Invoke-Restore {
         RemovedPackages = 0
         RestoredValues  = 0
         RemovedValues   = 0
+        RestoredFiles   = 0
+        RemovedKeys     = 0
         Wallpaper       = $false
         Errors          = @()
+        Messages        = @()
+        StateKept       = $false
+        Complete        = $false
     }
 
     Write-Log (T 'Log.Restoring') -Level Step
@@ -1335,12 +1558,22 @@ function Invoke-Restore {
     $state = Get-SavedState
     if ($null -eq $state) {
         Write-Log (T 'Log.NoBackup') -Level Warn
+        $result.Complete = $true
         return $result
     }
 
-    # 1. packages
+    # Anything the journal cannot describe (a state file from an older build)
+    # is reported instead of silently ignored.
+    $journalVersion = 0
+    try { $journalVersion = [int]$state.StateVer } catch { $journalVersion = 0 }
+    if ($journalVersion -lt $script:StateVersion) {
+        Write-Log (T 'Log.LegacyState' -Value $script:StateFile) -Level Warn
+    }
+
+    # 1. packages we installed ourselves
     $packages = @()
     if ($null -ne $state.Packages) { $packages = @($state.Packages) }
+    $packagesLeft = @()
     foreach ($pkg in $packages) {
         if ([string]::IsNullOrWhiteSpace([string]$pkg)) { continue }
         Write-Log (T 'Log.Uninstalling' -Value $pkg) -Level Step
@@ -1349,72 +1582,150 @@ function Invoke-Restore {
                 $result.RemovedPackages++
             } else {
                 Write-Log (T 'Log.UninstallSoftFailed' -Value $pkg) -Level Warn
+                $packagesLeft += $pkg
+                $result.Errors += $pkg
             }
         } catch {
             Write-Log (T 'Log.UninstallFailed' -Value @($pkg, $_.Exception.Message)) -Level Warn
+            $packagesLeft += $pkg
             $result.Errors += $pkg
         }
     }
 
-    # 2. module specific cleanup (e.g. the TranslucentTB preset)
+    # 2. module specific cleanup (e.g. the TranslucentTB preset we created)
     $applied = @()
     if ($null -ne $state.Modules) { $applied = @($state.Modules) }
     foreach ($id in $applied) {
         $module = Get-ModuleById -Id $id
         if ($null -ne $module -and $null -ne $module.Revert) {
-            try { $null = & $module.Revert } catch { Write-Log (T 'Log.CleanupFailed' -Value @($id, $_.Exception.Message)) -Level Warn }
+            try {
+                $null = & $module.Revert
+            } catch {
+                Write-Log (T 'Log.CleanupFailed' -Value @($id, $_.Exception.Message)) -Level Warn
+                $result.Errors += $id
+            }
         }
     }
 
-    # 3. desktop shortcut
-    if ($state.Shortcut) {
+    # 3. files we created or replaced (TranslucentTB preset, anything else)
+    $files = @()
+    if ($null -ne $state.Files) { $files = @($state.Files) }
+    $filesLeft = @()
+    $manual = @()
+    foreach ($entry in $files) {
         try {
-            $null = & $script:System.DeleteFile ([string]$state.Shortcut)
+            $null = Restore-BackedFile -Entry $entry
+            if ($entry.Existed) { $result.RestoredFiles++ }
+        } catch {
+            Write-Log (T 'Log.FileRestoreFailed' -Value @($entry.Path, $_.Exception.Message)) -Level Warn
+            $filesLeft += ([ordered]@{ Path = $entry.Path; Existed = $entry.Existed; Content = $entry.Content })
+            $result.Errors += [string]$entry.Path
+        }
+    }
+
+    # 4. the desktop shortcut - only the one we made
+    $shortcutPath = [string]$state.Shortcut
+    if (-not [string]::IsNullOrWhiteSpace($shortcutPath)) {
+        try {
+            $null = & $script:System.DeleteFile $shortcutPath
             Write-Log (T 'Log.ShortcutRemoved') -Level Ok
         } catch {
             Write-Log (T 'Log.ShortcutRemoveFailed' -Value $_.Exception.Message) -Level Warn
+            $result.Errors += [string]$state.Shortcut
         }
     }
 
-    # 4. registry values, newest first. (Before the wallpaper, so the fit style
-    #    we read afterwards is the original one.)
+    # 5. registry values, newest first. (Before the wallpaper, so the fit style
+    #    we read afterwards is the original one.) Every value is verified after
+    #    the write, so a silent no-op cannot pass for a restore.
     $values = @()
     if ($null -ne $state.Values) { $values = @($state.Values) }
     $ordered = @($values)
     [Array]::Reverse($ordered)
+    $valuesLeft = @()
     foreach ($entry in $ordered) {
         try {
-            if ($entry.Existed) {
-                $value = ConvertFrom-StoredValue -Kind ([string]$entry.Kind) -Value $entry.Value
-                Set-RegValue -Key $entry.Key -Name $entry.Name -Kind ([string]$entry.Kind) -Value $value
-                $result.RestoredValues++
-            } else {
-                Remove-RegValue -Key $entry.Key -Name $entry.Name
-                $result.RemovedValues++
+            $null = Restore-BackedValue -Entry $entry
+            if (-not (Test-BackedValue -Entry $entry)) {
+                throw 'the registry still reports the theme value'
             }
+            if ($entry.Existed) { $result.RestoredValues++ } else { $result.RemovedValues++ }
         } catch {
             Write-Log (T 'Log.ValueRestoreFailed' -Value @($entry.Key, $entry.Name, $_.Exception.Message)) -Level Warn
-            $result.Errors += $entry.Key
+            $valuesLeft += $entry
+            $result.Errors += ('{0}\{1}' -f $entry.Key, $entry.Name)
         }
     }
-    if ($values.Count -gt 0) {
+    if ($values.Count -gt 0 -and $valuesLeft.Count -eq 0) {
         Write-Log (T 'Log.RegistryRestored' -Value @($result.RestoredValues, $result.RemovedValues)) -Level Ok
     }
 
-    # 5. keys we created
+    # 6. keys we created: only when nothing of ours is left inside them
     $keys = @()
     if ($null -ne $state.Keys) { $keys = @($state.Keys) }
+    $keysLeft = @()
     foreach ($k in $keys) {
-        try { & $script:Registry.RemoveKey $k.Key } catch { }
+        $keyPath = [string]$k.Key
+        $inUse = $false
+        foreach ($left in $valuesLeft) {
+            if ([string]$left.Key -eq $keyPath) { $inUse = $true }
+        }
+        if ($inUse) {
+            $keysLeft += $k
+            continue
+        }
+        try {
+            & $script:Registry.RemoveKey $keyPath
+            $result.RemovedKeys++
+        } catch {
+            # A key that is still there is not an error (it may hold values we
+            # never touched) - but we must not claim to have removed it.
+            Write-Log (T 'Log.KeyKept' -Value $keyPath) -Level Info
+            $keysLeft += $k
+        }
     }
 
-    # 6. wallpaper
+    # 7. wallpaper: the user's original path first, our copy only as fallback
     if ($null -ne $state.Wallpaper) {
         $result.Wallpaper = Restore-Wallpaper -Wallpaper $state.Wallpaper
+        if (-not $result.Wallpaper) { $result.Messages += (T 'Log.WallpaperGone') }
     }
 
-    Clear-State
-    Write-Log (T 'Log.RestoreComplete') -Level Ok
+    $result.Errors = @($result.Errors)
+
+    if ($result.Errors.Count -eq 0) {
+        Clear-State
+        $result.Complete = $true
+        Write-Log (T 'Log.RestoreComplete') -Level Ok
+        return $result
+    }
+
+    # Partial restore: keep an honest, smaller journal with what is still left,
+    # so running restore again finishes the job instead of forgetting it.
+    $result.StateKept = $true
+    $result.Messages += (T 'Log.RestorePartial' -Value $result.Errors.Count)
+    Write-Log (T 'Log.RestorePartial' -Value $result.Errors.Count) -Level Warn
+    Write-Log (T 'Log.RestorePartialHint' -Value $script:StateFile) -Level Warn
+
+    $kept = [ordered]@{
+        App       = $script:AppName
+        Version   = $script:AppVersion
+        StateVer  = $script:StateVersion
+        AppliedAt = $state.AppliedAt
+        Modules   = @($applied)
+        Packages  = @($packagesLeft)
+        Wallpaper = $state.Wallpaper
+        Values    = @($valuesLeft)
+        Keys      = @($keysLeft)
+        Files     = @($filesLeft)
+        Shortcut  = $state.Shortcut
+        Partial   = $true
+    }
+    try {
+        Save-State -State $kept
+    } catch {
+        Write-Log (T 'Log.StateSaveFailed' -Value $_.Exception.Message) -Level Error
+    }
     return $result
 }
 
@@ -1701,7 +2012,19 @@ public static extern bool SetProcessDPIAware();
         try {
             $logBox.Clear()
             $script:Options.SkipPackages = $false
-            $r = Invoke-Apply -ModuleIds $selected -CreateDesktopShortcut $cbShortcut.Checked
+            # An existing backup is never overwritten from the GUI either; the
+            # user is asked, and a "no" leaves the journal untouched.
+            $merge = $false
+            if ($null -ne (Get-SavedState)) {
+                $answer = [System.Windows.Forms.MessageBox]::Show(
+                    (T 'Ui.ConfirmMerge'),
+                    $script:AppName,
+                    [System.Windows.Forms.MessageBoxButtons]::YesNo,
+                    [System.Windows.Forms.MessageBoxIcon]::Warning)
+                if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+                $merge = $true
+            }
+            $r = Invoke-Apply -ModuleIds $selected -CreateDesktopShortcut $cbShortcut.Checked -Merge:$merge
             if ($r.Failed -gt 0) {
                 $status.ForeColor = $amber
                 $status.Text = (T 'Ui.NeedAttention' -Value $r.Failed)
@@ -1733,9 +2056,15 @@ public static extern bool SetProcessDPIAware();
         $status.Refresh()
         try {
             $logBox.Clear()
-            $null = Invoke-Restore
-            $status.ForeColor = $green
-            $status.Text = (T 'Ui.Restored')
+            $r = Invoke-Restore
+            if ($r.Complete) {
+                $status.ForeColor = $green
+                $status.Text = (T 'Ui.Restored')
+            } else {
+                # Never say "restored" when the journal survived.
+                $status.ForeColor = $amber
+                $status.Text = (T 'Ui.RestoreIncomplete' -Value $r.Errors.Count)
+            }
         } catch {
             $status.ForeColor = $red
             $status.Text = (T 'Ui.RestoreFailed')
@@ -1783,18 +2112,27 @@ function Show-Version {
 }
 
 function Invoke-Elevation {
-    <# Re-launch this script elevated, forwarding the switches we were given. #>
+    <#
+        Re-launch this script elevated, forwarding the switches we were given.
+
+        Returns the child's exit code, or -1 when the user refused the UAC
+        prompt. $null is never returned: the caller must be able to tell
+        "refused" from "the elevated run failed".
+    #>
     param([string[]]$Arguments)
 
     $exe = (Get-Process -Id $PID).Path
     if (-not $exe) { $exe = 'powershell.exe' }
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") + $Arguments
     try {
-        Start-Process -FilePath $exe -Verb RunAs -ArgumentList $argList | Out-Null
-        return $true
+        # -Wait + -PassThru: without them we would print "done" while the
+        # elevated window is still working, and lose its exit code.
+        $p = Start-Process -FilePath $exe -Verb RunAs -ArgumentList $argList -Wait -PassThru
+        if ($null -eq $p) { return 0 }
+        return [int]$p.ExitCode
     } catch {
         Write-Host ("  " + (T 'Cli.ElevationCancelled' -Value $_.Exception.Message)) -ForegroundColor Yellow
-        return $false
+        return -1
     }
 }
 
@@ -1805,6 +2143,24 @@ function Wait-AtEnd {
         Read-Host (T 'Cli.PressEnter') | Out-Null
     }
     exit $ExitCode
+}
+
+function Get-ForwardedArguments {
+    <#
+        The switches an elevated child needs to do the same job. Every value is
+        passed explicitly - a forgotten -Language used to make the elevated run
+        switch back to the system language.
+    #>
+    $forward = @()
+    if ($Apply)             { $forward += '-Apply' }
+    if ($Restore)           { $forward += '-Restore' }
+    if ($Only)              { $forward += '-Only'; $forward += $Only }
+    if ($NoRestorePoint)    { $forward += '-NoRestorePoint' }
+    if ($NoExplorerRestart) { $forward += '-NoExplorerRestart' }
+    if ($Merge)             { $forward += '-Merge' }
+    if ($KeepOpen)          { $forward += '-KeepOpen' }
+    if ($Language)          { $forward += '-Language'; $forward += $Language }
+    return $forward
 }
 
 function Invoke-Main {
@@ -1826,27 +2182,31 @@ function Invoke-Main {
     Write-Host ''
 
     if (-not (Test-Admin) -and -not $NoElevate) {
-        $forward = @()
-        if ($Apply)          { $forward += '-Apply' }
-        if ($Restore)        { $forward += '-Restore' }
-        if ($Only)           { $forward += '-Only'; $forward += $Only }
-        if ($NoRestorePoint) { $forward += '-NoRestorePoint' }
-        if ($NoExplorerRestart) { $forward += '-NoExplorerRestart' }
-        if ($KeepOpen)       { $forward += '-KeepOpen' }
-
         Write-Host ('  ' + (T 'Cli.NeedAdmin')) -ForegroundColor Yellow
-        if (Invoke-Elevation -Arguments $forward) { return 0 }
-        Write-Host ('  ' + (T 'Cli.ElevationRefused')) -ForegroundColor Red
-        return 1
+        $childCode = Invoke-Elevation -Arguments (Get-ForwardedArguments)
+        if ($childCode -eq -1) {
+            Write-Host ('  ' + (T 'Cli.ElevationRefused')) -ForegroundColor Red
+            return 1
+        }
+        # The elevated run did the work; its exit code is the real result.
+        return $childCode
     }
 
     if ($Restore) {
-        $null = Invoke-Restore
+        $restored = Invoke-Restore
+        if (-not $restored.Complete) {
+            Write-Log (T 'Cli.RestoreIncomplete' -Value $restored.Errors.Count) -Level Error
+            return 2
+        }
         return 0
     }
     if ($Apply) {
         $ids = Resolve-ModuleIds -List $Only
-        $result = Invoke-Apply -ModuleIds $ids -SkipRestorePoint:$NoRestorePoint -SkipExplorerRestart:$NoExplorerRestart
+        $result = Invoke-Apply -ModuleIds $ids -SkipRestorePoint:$NoRestorePoint -SkipExplorerRestart:$NoExplorerRestart -Merge:$Merge
+        if ($result.Blocked) {
+            Write-Log (T 'Log.ApplyRefusedHint' -Value $script:StateFile) -Level Warn
+            return 3
+        }
         if ($result.Failed -gt 0) { return 2 }
         return 0
     }

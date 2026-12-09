@@ -50,7 +50,6 @@ Log.PowerToysInstalled=PowerToys 已安装。
 Log.WindhawkInstalled=Windhawk 已安装。
 Log.Started={0} v{1}
 Log.Selected=已选择：{0}
-Log.EarlierBackup=已存在更早的备份，它将被覆盖。如果想撤销上一次应用，请先点击“还原 Windows”。
 Log.CreatingRestorePoint=正在创建系统还原点……
 Log.RestorePointCreated=还原点已创建。
 Log.NoRestorePoint=未能创建还原点（{0}）。继续执行——仍会生成文件备份。
@@ -64,7 +63,6 @@ Log.RestartingExplorer=正在重启资源管理器以显示更改……
 Log.ExplorerRestarted=资源管理器已重启。
 Log.ExplorerFailed=无法自动重启资源管理器：{0}
 Log.FinishedAttention=已完成，但有 {0} 项需要注意。
-Log.AllDone=完成。欢迎来到 macOS。
 Log.Restoring=正在还原 Windows……
 Log.NoBackup=未找到备份——这台电脑没有用 macOSify 设置过，无需还原。
 Log.Uninstalling=正在卸载 {0}
@@ -76,9 +74,25 @@ Log.ShortcutRemoveFailed=无法删除快捷方式：{0}
 Log.ValueRestoreFailed=无法还原 {0}\{1}：{2}
 Log.RegistryRestored=注册表已还原：写回 {0} 个值，删除 {1} 个值。
 Log.RestoreComplete=还原完成。请注销或重启资源管理器，让任务栏恢复原状。
-Log.RevertKeptTranslucent=TranslucentTB 的设置不是 macOSify 创建的；保持原样。
 
-# -------------------------------------------------------------- update check
+
+Log.ApplyRefused=已有有效备份，再次应用会覆盖原始值。未做任何更改。
+Log.ApplyRefusedHint=请先点击「还原 Windows」，或使用 -Merge 在现有备份（{0}）之上追加新改动。
+Log.PackagePresent={0} 已安装，不会加入还原列表。
+Log.Finished=完成。欢迎使用 macOS 风格。
+Log.ShortcutExists={0} 已存在快捷方式，保持原样。
+Log.WallpaperUsedBackup=原始壁纸文件已不存在，改用副本 {0}。
+Log.LegacyState={0} 中的备份由旧版本创建，缺少文件和注册表键的记录，这些步骤将被跳过。
+Log.FileRestoreFailed=无法还原文件 {0}：{1}
+Log.KeyKept=注册表项 {0} 仍然存在，已保持原样。
+Log.StateSaveFailed=无法写入备份文件：{0}
+Log.RestorePartial=还原完成，但有 {0} 个问题；备份已保留，可以再次运行还原。
+Log.RestorePartialHint=剩余项目仍记录在 {0} 中。
+Log.MergeJournal=保留先前的备份，仅追加新改动：值 {0} 个，注册表键 {1} 个。
+Cli.RestoreIncomplete=还原未能完成（{0} 个问题）。备份已保留——请再次运行还原。
+Ui.RestoreIncomplete=还原未完成：剩余 {0} 个问题。请查看日志并再次运行还原。
+Ui.ConfirmMerge=仍有有效备份。保留它并在其上追加新改动？若想恢复原始设置，请选择「否」并先运行「还原 Windows」。
+
 Update.None=暂时还没有已发布的版本。
 Update.Available=有新版本 {0} 可用。
 Update.Current=您正在使用最新版本（{0}）。

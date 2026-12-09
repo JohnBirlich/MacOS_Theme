@@ -14,7 +14,9 @@ const { Registry, MemoryFs, buildHost } = require('./ps/host');
 
 const ROOT = path.resolve(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'MacOSify.ps1');
-const SOURCE = fs.readFileSync(SCRIPT, 'utf8');
+// PowerShell accepts (and prefers, for 5.1 and CJK) a UTF-8 BOM; the lexer
+// must not choke on it.
+const SOURCE = fs.readFileSync(SCRIPT, 'utf8').replace(/^\uFEFF/, '');
 
 let passed = 0;
 const failures = [];
@@ -181,6 +183,21 @@ function run(ctx, name, named, positional) {
   return call(ctx, name, named || {}, positional || []);
 }
 
+// Invoke-Main reads the script's own param() block (no parameters of its own),
+// so the "command line" is seeded into the global scope, exactly as PowerShell
+// does before the script body runs.
+function runMain(ctx, switches = {}) {
+  const defaults = {
+    Apply: false, Restore: false, Only: '', Version: false, KeepOpen: false,
+    NoElevate: false, NoRestorePoint: false, NoExplorerRestart: false, Merge: false, Language: '',
+  };
+  const opts = Object.assign({}, defaults, switches);
+  for (const [name, value] of Object.entries(opts)) ctx.scope.vars.set(name.toLowerCase(), value);
+  // automatics a real PowerShell session always provides
+  ctx.scope.vars.set('pid', 1234);
+  return call(ctx, 'Invoke-Main', {}, []);
+}
+
 const PERSONALIZE = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize';
 const DWM = 'HKCU:\\Software\\Microsoft\\Windows\\DWM';
 const ADVANCED = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced';
@@ -205,9 +222,22 @@ function seedDefaultMachine(host) {
 console.log('\nmacOSify test suite\n===================\n');
 
 console.log('Parsing and structure');
-check('the script parses completely (51 functions expected)', () => {
+check('the script parses completely (59 functions expected)', () => {
   const fnCount = AST.body.filter((s) => s.type === 'function').length;
-  assertEqual(fnCount, 51, 'function count');
+  assertEqual(fnCount, 59, 'function count');
+});
+
+check('the script is UTF-8 with a BOM, so 5.1 reads the localised text correctly', () => {
+  const raw = fs.readFileSync(SCRIPT);
+  assertEqual([raw[0], raw[1], raw[2]], [0xEF, 0xBB, 0xBF], 'missing UTF-8 BOM');
+});
+
+check('the language files are UTF-8 without a BOM and use LF line endings', () => {
+  for (const code of ['en', 'ru', 'de', 'zh', 'ja', 'ko']) {
+    const raw = fs.readFileSync(path.join(ROOT, 'lang', `${code}.txt`));
+    assert(!(raw[0] === 0xEF && raw[1] === 0xBB && raw[2] === 0xBF), `${code}.txt has a BOM`);
+    assert(!raw.includes(0x0D), `${code}.txt has CRLF line endings`);
+  }
 });
 
 check('the entry point checks -Language before it asks for elevation', () => {
@@ -485,11 +515,40 @@ check('a missing wallpaper asset warns but the rest of the core module still app
   assertEqual(ctx.host.registry.get(PERSONALIZE, 'AppsUseLightTheme').Value, 0, 'dark mode applied');
 });
 
-check('a declined elevation prompt is not treated as a crash', () => {
+check('an unknown module id is skipped, never a crash', () => {
   const ctx = boot();
-  // Invoke-Apply itself never elevates; make sure a module failure is contained.
+  // Invoke-Apply itself never elevates; make sure a bad id is contained.
   const result = run(ctx, 'Invoke-Apply', { ModuleIds: ['bogus'], SkipRestorePoint: true, SkipExplorerRestart: true });
   assertEqual(result.get('Modules')[0].Status, 'skipped', 'unknown module is skipped');
+});
+
+check('a declined elevation prompt is reported, not treated as a crash', () => {
+  const ctx = boot({ config: { elevationRefused: true } });
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  const code = runMain(ctx, { Apply: true, Only: 'core' });
+  assertEqual(code, 1, 'exit code 1 when the user says no to UAC');
+  assert(ctx.host.calls.elevated, 'an elevated child was attempted');
+});
+
+check('the elevated child inherits -Language, -Only, -Merge and the skip switches', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  runMain(ctx, {
+    Apply: true, Only: 'core,taskbar', Language: 'de', NoRestorePoint: true, NoExplorerRestart: true, Merge: true
+  });
+  const forwarded = ctx.host.calls.elevated.args.join(' ');
+  for (const needle of ['-Language', 'de', '-Only', 'core,taskbar', '-Merge', '-NoRestorePoint', '-NoExplorerRestart', '-Apply']) {
+    assert(forwarded.includes(needle), `-Language/-Only were forwarded (${needle} missing)`);
+  }
+});
+
+check('the elevated run is waited for and its exit code becomes ours', () => {
+  const ctx = boot({ config: { elevationExitCode: 2 } });
+  seedDefaultMachine(ctx.host);
+  const code = runMain(ctx, { Apply: true, Only: 'core' });
+  assertEqual(code, 2, 'the child exit code is propagated');
+  assert(ctx.host.calls.elevatedWaited, 'Start-Process was asked to wait');
 });
 
 check('a disabled System Restore point only warns', () => {
@@ -554,7 +613,9 @@ check('apply then restore returns the machine to its exact starting state', () =
   assertEqual(after[PERSONALIZE.toLowerCase()].appsuselighttheme, before[PERSONALIZE.toLowerCase()].appsuselighttheme, 'light theme restored');
   assertEqual(after[ADVANCED.toLowerCase()].taskbaral, before[ADVANCED.toLowerCase()].taskbaral, 'taskbar position restored');
   assertEqual(after[ADVANCED.toLowerCase()].taskbarda, before[ADVANCED.toLowerCase()].taskbarda, 'widgets restored');
-  assert(!('accentcolor' in after[DWM.toLowerCase()]), 'AccentColor removed again');
+  // The whole DWM key was created by us on this fresh machine, so it is gone.
+  const dwmAfter = after[DWM.toLowerCase()] || {};
+  assert(!('accentcolor' in dwmAfter), 'AccentColor removed again');
 });
 
 check('restore uninstalls exactly the packages it installed', () => {
@@ -576,8 +637,21 @@ check('restore puts the original wallpaper back', () => {
   const result = run(ctx, 'Invoke-Restore');
   assertEqual(result.get('Wallpaper'), true, 'wallpaper restored');
   assertEqual(ctx.host.calls.wallpapers.length, 1, 'one wallpaper call');
-  assert(ctx.host.calls.wallpapers[0].path.toLowerCase().includes('backup'), 'used the backed-up copy');
+  // The user's own file is preferred; our copy is only a fallback.
+  assertEqual(ctx.host.calls.wallpapers[0].path, 'C:\\Users\\tester\\Pictures\\my-wallpaper.jpg', 'used the original file');
   assertEqual(ctx.host.calls.wallpapers[0].style, '10', 'original fit style reused');
+});
+
+check('the backup copy is used when the original wallpaper file is gone', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  ctx.host.fs.delete('C:\\Users\\tester\\Pictures\\my-wallpaper.jpg');
+  ctx.host.calls.wallpapers.length = 0;
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Wallpaper'), true, 'wallpaper restored from the copy');
+  assert(ctx.host.calls.wallpapers[0].path.toLowerCase().includes('backup'), 'used the backed-up copy');
 });
 
 check('restore removes the TranslucentTB preset it wrote', () => {
@@ -1007,8 +1081,223 @@ check('the script only uses PowerShell 5.1 compatible syntax', () => {
   assert(SOURCE.startsWith('#Requires -Version 5.1'), 'missing #Requires -Version 5.1');
 });
 
+check('a full apply, re-apply guard and restore run headless in every shipped language', () => {
+  const localized = {
+    en: { apply: 'Done. Welcome to macOS.', restore: 'Restore complete.' },
+    ru: { apply: 'Готово. Добро пожаловать в macOS.', restore: 'Восстановление завершено.' },
+    de: { apply: 'Fertig. Willkommen bei macOS.', restore: 'Wiederherstellung abgeschlossen.' },
+    zh: { apply: '完成。欢迎使用 macOS 风格。', restore: '还原完成。' },
+    ja: { apply: '完了しました。macOS へようこそ。', restore: '復元が完了しました。' },
+    ko: { apply: '완료했습니다. macOS에 오신 것을 환영합니다.', restore: '복원이 끝났습니다.' },
+  };
+  assertEqual(Object.keys(localized), LANGS, 'every shipped language is covered');
+
+  for (const code of LANGS) {
+    const ctx = boot();
+    run(ctx, 'Import-Language', { Code: code });
+    seedDefaultMachine(ctx.host);
+    ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+    const applied = run(ctx, 'Invoke-Apply', { ModuleIds: ['core', 'taskbar'], SkipRestorePoint: true, SkipExplorerRestart: true });
+    assertEqual(applied.get('Failed'), 0, `${code}: apply succeeds`);
+    const logPath = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\activity.log';
+    const log = ctx.host.fs.read(logPath) || '';
+    assert(log.includes(localized[code].apply), `${code}: the log speaks ${code}`);
+
+    // re-applying is refused in the same language, and says so
+    const again = run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+    assertEqual(again.get('Blocked'), true, `${code}: re-apply is refused`);
+    const guardLog = ctx.host.fs.read(logPath) || '';
+    assert(guardLog.split('\n').length > log.split('\n').length, `${code}: the refusal is logged`);
+
+    // and the restore finishes, in the same language
+    const restored = run(ctx, 'Invoke-Restore');
+    assertEqual(restored.get('Complete'), true, `${code}: restore completes`);
+    const restoreLog = ctx.host.fs.read(logPath) || '';
+    assert(restoreLog.includes(localized[code].restore), `${code}: the restore log speaks ${code}`);
+  }
+});
+
 // ---------------------------------------------------------------------------
-console.log(`\n${passed} checks passed, ${failures.length} failed\n`);
+console.log('\nAudit fixes: the v1.2.0 findings, one check each');
+
+check('re-applying over an active backup is refused and changes nothing', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const journal = ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json');
+  const before = ctx.host.registry.snapshot();
+  const writesBefore = ctx.host.registry.writes.length;
+
+  const second = run(ctx, 'Invoke-Apply', { ModuleIds: ['core', 'taskbar'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  assertEqual(second.get('Blocked'), true, 'second apply is blocked');
+  assertEqual(ctx.host.registry.writes.length, writesBefore, 'no registry writes happened');
+  assertEqual(ctx.host.registry.snapshot(), before, 'registry unchanged');
+  assertEqual(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'), journal, 'journal untouched');
+  // ... and the originals are still the originals, not the theme values
+  const state = JSON.parse(journal);
+  const light = state.Values.find((v) => v.Name === 'AppsUseLightTheme');
+  assertEqual(light.Value, 1, 'the journal still holds the light-theme original');
+});
+
+check('-Merge extends the journal instead of overwriting it', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const first = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  const second = run(ctx, 'Invoke-Apply', { ModuleIds: ['core', 'taskbar'], SkipRestorePoint: true, SkipExplorerRestart: true, Merge: true });
+  assertEqual(second.get('Blocked'), false, 'merge is allowed');
+  const journal = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  const light = journal.Values.find((v) => v.Name === 'AppsUseLightTheme');
+  assertEqual(light.Value, 1, 'the original is still the original after -Merge');
+  assertEqual(first.Values.filter((v) => v.Name === 'AppsUseLightTheme')[0].Value, light.Value, 'merged journal keeps the first record');
+  assert(journal.Values.some((v) => v.Name === 'TaskbarAl'), 'new values are added by the merge');
+  // and the restore still lands on the pre-theme state
+  const restored = run(ctx, 'Invoke-Restore');
+  assertEqual(restored.get('Complete'), true, 'restore completes');
+});
+
+check('a failed restore keeps state.json and reports itself as incomplete', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['seelen', 'mica'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const statePath = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json';
+  // winget refuses to remove one of the two packages
+  ctx.host.config.packageUninstallFails['Seelen.SeelenUI'] = 1;
+
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), false, 'not complete');
+  assert(result.get('Errors').length > 0, 'the problem is reported');
+  assert(ctx.host.fs.exists(statePath), 'state.json kept for another attempt');
+  const kept = JSON.parse(ctx.host.fs.read(statePath));
+  assertEqual(kept.Packages, ['Seelen.SeelenUI'], 'only the leftover package is journaled');
+  assertEqual(kept.Partial, true, 'marked as a partial journal');
+});
+
+check('the restore verifies its own registry writes and keeps the journal on mismatch', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  // A registry that silently drops the write back to the original state.
+  const realSet = ctx.host.registry.set.bind(ctx.host.registry);
+  ctx.host.registry.set = (key, name, kind, value) => {
+    if (String(name).toLowerCase() === 'appsuselighttheme') return;
+    realSet(key, name, kind, value);
+  };
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), false, 'a silent no-op is caught');
+  assert(ctx.host.fs.exists('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'), 'journal kept');
+});
+
+check('run the restore a second time and the leftover is finished', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['seelen'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const statePath = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json';
+  ctx.host.config.packageUninstallFails['Seelen.SeelenUI'] = 1;
+  const first = run(ctx, 'Invoke-Restore');
+  assertEqual(first.get('Complete'), false, 'first attempt is partial');
+  ctx.host.config.packageUninstallFails['Seelen.SeelenUI'] = 0;
+  const second = run(ctx, 'Invoke-Restore');
+  assertEqual(second.get('Complete'), true, 'the second attempt finishes the job');
+  // the fake records the call even when it "fails", so only count the success
+  assertEqual(ctx.host.config.installedPackages.length, 0, 'the leftover package is gone');
+  assert(!ctx.host.fs.exists(statePath), 'journal cleared after success');
+});
+
+check('a package the user already had is neither reinstalled nor uninstalled', () => {
+  const ctx = boot({ config: { installedPackages: ['Seelen.SeelenUI'] } });
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['seelen', 'mica'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  assertEqual(ctx.host.calls.packages, ['MicaForEveryone.MicaForEveryone'], 'only the missing package is installed');
+  const state = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  assertEqual(state.Packages, ['MicaForEveryone.MicaForEveryone'], 'only our own install is journaled');
+  run(ctx, 'Invoke-Restore');
+  assertEqual(ctx.host.calls.uninstalled, ['MicaForEveryone.MicaForEveryone'], 'the pre-existing package survives the restore');
+});
+
+check('IsPackageInstalled is actually consulted before installing', () => {
+  const ctx = boot({ config: { installedPackages: ['TranslucentTB.TranslucentTB'] } });
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['translucenttb'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  assert(ctx.host.calls.packageQueries.includes('TranslucentTB.TranslucentTB'), 'winget list was asked');
+  assertEqual(ctx.host.calls.packages, [], 'nothing was installed again');
+  const state = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  assertEqual(state.Packages, [], 'nothing to uninstall later');
+});
+
+check('the user\'s own TranslucentTB settings.json survives a restore', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  const cfg = 'C:\\Users\\tester\\AppData\\Local\\TranslucentTB\\settings.json';
+  ctx.host.fs.write(cfg, '{"mine":true}');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['translucenttb'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), true, 'restore completes');
+  assertEqual(ctx.host.fs.read(cfg), '{"mine":true}', 'the user file is still there, byte for byte');
+});
+
+check('a settings.json the theme created is deleted again by the revert', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  const cfg = 'C:\\Users\\tester\\AppData\\Local\\TranslucentTB\\settings.json';
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['translucenttb'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  assert(ctx.host.fs.exists(cfg), 'preset created');
+  run(ctx, 'Invoke-Restore');
+  assert(!ctx.host.fs.exists(cfg), 'our own file is removed');
+});
+
+check('a pre-existing desktop shortcut is never overwritten or deleted', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  ctx.host.fs.write(path.join(ROOT, 'Launch.cmd'), '@echo off');
+  const lnk = 'C:\\Users\\tester\\Desktop\\macOSify.lnk';
+  ctx.host.fs.write(lnk, 'USER SHORTCUT');
+  const result = run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true, CreateDesktopShortcut: true });
+  assert(JSON.stringify(result.get('State').Shortcut || '').indexOf('lnk') === -1 || result.get('State').Shortcut === null, 'not recorded as ours');
+  run(ctx, 'Invoke-Restore');
+  assertEqual(ctx.host.fs.read(lnk), 'USER SHORTCUT', 'the user shortcut survived');
+});
+
+check('the journal records a key the theme had to create, and restore drops it', () => {
+  const ctx = boot();
+  // a machine without the Search key at all
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['taskbar'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const state = JSON.parse(ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json'));
+  assert(state.Keys.some((k) => String(k.Key).toUpperCase().includes('MICROSOFT\\WINDOWS\\CURRENTVERSION\\SEARCH')), 'created key journaled');
+  run(ctx, 'Invoke-Restore');
+  assert(!ctx.host.registry.keyExists(SEARCH), 'the created key is gone again');
+});
+
+check('a state file from an older version is reported, not silently trusted', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  const statePath = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\state.json';
+  ctx.host.fs.write(statePath, JSON.stringify({ App: 'macOSify', Version: '1.0.0', Modules: [], Packages: [], Values: [], Keys: [] }));
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), true, 'nothing to do is complete, not an error');
+  const log = ctx.host.fs.read('C:\\Users\\tester\\AppData\\Local\\macOSify\\activity.log') || '';
+  assert(/older version/i.test(log), 'the legacy journal is called out in the log');
+});
+
+// ---------------------------------------------------------------------------
+// The printed number is the number of checks actually executed. Some blocks run
+// once per shipped language, so it is higher than the number of check() calls
+// in this file - both are printed so a reader can verify either one.
+const blocks = (fs.readFileSync(__filename, 'utf8').match(/^check\(/gm) || []).length;
+console.log(`\n${passed} checks passed, ${failures.length} failed`);
+console.log(`(${blocks} check() blocks in this file; the per-language ones run six times)\n`);
 
 if (failures.length) {
   for (const f of failures) {
