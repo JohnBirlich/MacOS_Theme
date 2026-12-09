@@ -94,7 +94,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 
 $script:AppName     = 'macOSify'
-$script:AppVersion  = '1.3.3'
+$script:AppVersion  = '1.3.4'
 $script:ProjectUrl  = 'https://github.com/JohnBirlich/MacOS_Theme'
 $script:IssuesUrl   = 'https://github.com/JohnBirlich/MacOS_Theme/issues/new/choose'
 $script:ReleasesApi = 'https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest'
@@ -1260,18 +1260,32 @@ function Clear-State {
         -ErrorAction Stop and both are verified; the function throws when a file
         survived, and Invoke-Restore then refuses to report success.
     #>
-    $left = @()
-    foreach ($path in @($script:StateOldFile, $script:StateFile)) {
-        if (-not (Test-Path -LiteralPath $path)) { continue }
+    # Step 1: the .old copy. If it will not go, stop here and touch nothing
+    # else - state.json is the only complete journal on disk, and deleting it
+    # while a stale .old survives would leave that stale copy as the only thing
+    # a later run could find.
+    if (Test-Path -LiteralPath $script:StateOldFile) {
         try {
-            Remove-Item -LiteralPath $path -Force -ErrorAction Stop
+            Remove-Item -LiteralPath $script:StateOldFile -Force -ErrorAction Stop
         } catch {
-            Write-Log (T 'Log.StateClearFailed' -Value @($path, $_.Exception.Message)) -Level Error
+            Write-Log (T 'Log.StateClearFailed' -Value @($script:StateOldFile, $_.Exception.Message)) -Level Error
         }
-        if (Test-Path -LiteralPath $path) { $left += $path }
+        if (Test-Path -LiteralPath $script:StateOldFile) {
+            Write-Log (T 'Log.StateKeptIntact' -Value $script:StateFile) -Level Warn
+            throw (T 'Log.StateClearFailed' -Value @($script:StateOldFile, ''))
+        }
     }
-    if ($left.Count -gt 0) {
-        throw (T 'Log.StateClearFailed' -Value @(($left -join ', '), ''))
+
+    # Step 2: only now the main journal, verified the same way.
+    if (Test-Path -LiteralPath $script:StateFile) {
+        try {
+            Remove-Item -LiteralPath $script:StateFile -Force -ErrorAction Stop
+        } catch {
+            Write-Log (T 'Log.StateClearFailed' -Value @($script:StateFile, $_.Exception.Message)) -Level Error
+        }
+        if (Test-Path -LiteralPath $script:StateFile) {
+            throw (T 'Log.StateClearFailed' -Value @($script:StateFile, ''))
+        }
     }
 }
 
@@ -1911,6 +1925,7 @@ function Invoke-Restore {
 
     $result.Errors = @($result.Errors)
 
+    $clearFailed = $false
     if ($result.Errors.Count -eq 0) {
         try {
             Clear-State
@@ -1923,6 +1938,7 @@ function Invoke-Restore {
             # would replay the journal it just failed to delete.
             Write-Log $_.Exception.Message -Level Error
             $result.Errors += (T 'Log.StateClearFailedShort')
+            $clearFailed = $true
         }
     }
 
@@ -1932,6 +1948,15 @@ function Invoke-Restore {
     $result.Messages += (T 'Log.RestorePartial' -Value $result.Errors.Count)
     Write-Log (T 'Log.RestorePartial' -Value $result.Errors.Count) -Level Warn
     Write-Log (T 'Log.RestorePartialHint' -Value $script:StateFile) -Level Warn
+
+    if ($clearFailed) {
+        # The journal is still on disk, complete. Shrinking it to "leftovers"
+        # would be a second write that can fail and would discard the record of
+        # everything already undone; instead it stays as it is, and replaying it
+        # is safe because every step is idempotent and verified.
+        Write-Log (T 'Log.StateKeptForReplay' -Value $script:StateFile) -Level Info
+        return $result
+    }
 
     $kept = [ordered]@{
         App       = $script:AppName

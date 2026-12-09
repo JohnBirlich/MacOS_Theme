@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.3.4] - 2026-12-09
+
+The last P2 of the 1.3.3 review, and the CI/repository housekeeping around it.
+
+### Fixed
+
+- **`Clear-State` stops at the first failure.** It deleted `.old`, and when that
+  failed it logged the error and carried on to delete `state.json` anyway. For a
+  moment the only journal on disk was the stale `.old` - and if the following
+  partial-journal write also failed, that stale copy was all a later run could
+  find. Now a `.old` that will not go ends the function immediately, with
+  `state.json` untouched and a log line saying so.
+- **A failed cleanup no longer rewrites the journal.** `Invoke-Restore` used to
+  fall through to the partial-journal code path, which would have rewritten a
+  complete journal into a smaller one. Since every restore step is idempotent and
+  verified, replaying the complete journal is safe - and one write that is not
+  made cannot fail.
+
+### Changed
+
+- `ci-required`: a single aggregating job at the end of the CI workflow. A matrix
+  job publishes one check per cell, so a protection rule naming the job never
+  matches; this job depends on all of them and carries one stable name.
+- `PUSH.md` rewritten where it had drifted: the release commands use `VER=` and
+  the placeholder is now the current version instead of a stale one, and the
+  branch-protection section explains the matrix-vs-check-name problem, gives both
+  the ruleset and the legacy API, and shows how to verify the result.
+- New messages localised in all six languages (`Log.StateKeptIntact`,
+  `Log.StateKeptForReplay`).
+
+### Tests
+
+- 144 checks. New: a locked `.old` leaves `state.json` byte-for-byte intact, the
+  same with a partial-journal write that fails afterwards, the retry finishing
+  once the lock is released, and a full replay of an already-restored journal
+  changing nothing. Reverting the fix makes seven checks fail.
+
 ## [1.3.3] - 2026-12-09
 
 The last P2 of the 1.3.2 review: a restore that cannot delete its own journal is
@@ -287,6 +324,7 @@ First public release.
   lexer, parser and evaluator plus an in-memory registry, file system, `winget`
   and Explorer, covering an exact apply/restore round trip.
 
+[1.3.4]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.4
 [1.3.3]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.3
 [1.3.2]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.2
 [1.3.1]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.1

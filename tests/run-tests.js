@@ -1135,6 +1135,100 @@ check('a full apply, re-apply guard and restore run headless in every shipped la
 });
 
 // ---------------------------------------------------------------------------
+console.log('\nAudit fixes 1.3.4: a locked .old must not cost the main journal');
+
+check('a locked state.json.old stops Clear-State before state.json is touched', () => {
+  const ctx = boot();
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  const statePath = dir + 'state.json';
+  const oldPath = dir + 'state.json.old';
+  ctx.host.fs.write(statePath, '{"App":"macOSify","Kind":"main"}');
+  ctx.host.fs.write(oldPath, '{"App":"macOSify","Kind":"old"}');
+  ctx.host.config.fileDeleteFails = [oldPath];
+
+  let threw = false;
+  try {
+    run(ctx, 'Clear-State');
+  } catch {
+    threw = true;
+  }
+  assert(threw, 'the failure surfaces');
+  assert(ctx.host.fs.exists(oldPath), '.old is still there');
+  // the whole point: the complete journal was NOT deleted
+  assertEqual(ctx.host.fs.read(statePath), '{"App":"macOSify","Kind":"main"}', 'the main journal is untouched');
+});
+
+check('a restore with a locked .old keeps a complete journal and never shrinks it', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  const statePath = dir + 'state.json';
+  const oldPath = dir + 'state.json.old';
+  ctx.host.fs.write(oldPath, ctx.host.fs.read(statePath));
+  const before = ctx.host.fs.read(statePath);
+
+  ctx.host.config.fileDeleteFails = [oldPath];
+  const result = run(ctx, 'Invoke-Restore');
+  assertEqual(result.get('Complete'), false, 'not a finished restore');
+  assertEqual(ctx.host.fs.read(statePath), before, 'the main journal is byte-for-byte what it was');
+  assert(ctx.host.fs.exists(oldPath), '.old is still there');
+
+  // and if the partial-journal write were to fail too, nothing is lost either:
+  // the same file is still the complete record
+  ctx.host.config.moveFailsTo = [dir + 'state.json.old'];
+  const second = run(ctx, 'Invoke-Restore');
+  assertEqual(second.get('Complete'), false, 'still incomplete');
+  assertEqual(ctx.host.fs.read(statePath), before, 'the complete journal survived a failed write as well');
+});
+
+check('after the locked .old is released, the retry finishes and clears both files', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  const pristine = ctx.host.registry.snapshot();
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  ctx.host.fs.write(dir + 'state.json.old', ctx.host.fs.read(dir + 'state.json'));
+  ctx.host.config.fileDeleteFails = [dir + 'state.json.old'];
+
+  const first = run(ctx, 'Invoke-Restore');
+  assertEqual(first.get('Complete'), false, 'first attempt reports the cleanup problem');
+
+  ctx.host.config.fileDeleteFails = [];
+  const second = run(ctx, 'Invoke-Restore');
+  assertEqual(second.get('Complete'), true, 'the retry completes');
+  assert(!ctx.host.fs.exists(dir + 'state.json'), 'the main journal is gone');
+  assert(!ctx.host.fs.exists(dir + 'state.json.old'), 'the .old copy is gone');
+  assertEqual(ctx.host.registry.snapshot(), pristine, 'the machine is back to its original state');
+});
+
+check('replaying a journal whose work is already done changes nothing and still finishes', () => {
+  const ctx = boot();
+  seedDefaultMachine(ctx.host);
+  ctx.host.fs.write(path.join(ROOT, 'assets', 'wallpaper-sonoma.jpg'), 'SONOMA');
+  run(ctx, 'Invoke-Apply', { ModuleIds: ['core', 'seelen'], SkipRestorePoint: true, SkipExplorerRestart: true });
+  const dir = 'C:\\Users\\tester\\AppData\\Local\\macOSify\\';
+  const journal = ctx.host.fs.read(dir + 'state.json');
+
+  // first restore undoes everything but "fails" only at the very end
+  ctx.host.config.fileDeleteFails = [dir + 'state.json'];
+  const first = run(ctx, 'Invoke-Restore');
+  assertEqual(first.get('Complete'), false, 'cleanup failed');
+  const afterFirst = ctx.host.registry.snapshot();
+
+  // the journal is replayed from scratch: every step must be a no-op
+  ctx.host.config.fileDeleteFails = [];
+  const second = run(ctx, 'Invoke-Restore');
+  assertEqual(second.get('Complete'), true, 'the replay completes');
+  assertEqual(ctx.host.registry.snapshot(), afterFirst, 'the registry did not change');
+  assertEqual(second.get('Errors').length, 0, 'and nothing was reported as broken');
+  assertEqual(ctx.host.config.installedPackages.length, 0, 'the package is still gone');
+  assert(!ctx.host.fs.exists(dir + 'state.json'), 'journal cleared');
+  assert(journal.length > 0, 'sanity: the journal was not empty');
+});
+
 console.log('\nAudit fixes 1.3.3: the journal must actually disappear');
 
 check('a state.json that cannot be deleted is never reported as a finished restore', () => {
