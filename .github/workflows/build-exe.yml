@@ -155,6 +155,7 @@ jobs:
           $dir = "dist/macOSify-$version"
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
           Copy-Item dist/macOSify.exe $dir
+          # No console twin in the shipped bundle: it is a CI instrument.
           Copy-Item MacOSify.ps1, Launch.cmd, Uninstall.cmd, README.md, CHANGELOG.md, LICENSE $dir
           Copy-Item -Recurse lang, assets $dir
           Compress-Archive -Path $dir -DestinationPath "dist/macOSify-$version-win64.zip" -Force

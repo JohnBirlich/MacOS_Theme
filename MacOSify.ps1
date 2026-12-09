@@ -99,8 +99,18 @@ $script:ProjectUrl  = 'https://github.com/JohnBirlich/MacOS_Theme'
 $script:IssuesUrl   = 'https://github.com/JohnBirlich/MacOS_Theme/issues/new/choose'
 $script:ReleasesApi = 'https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest'
 
+# Where assets\ and lang\ live. Packaged with ps2exe, $PSScriptRoot points at the
+# temporary copy the wrapper unpacks itself into, so the folder holding
+# macOSify.exe wins there; from source the script's own folder is right.
 $script:ScriptRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Definition }
-$script:WallpaperSource = Join-Path $script:ScriptRoot 'assets\wallpaper-sonoma.jpg'
+if (Test-Path Variable:\MacOSify_Compiled) {
+    $exeDir = Split-Path -Parent ([System.Environment]::GetCommandLineArgs()[0])
+    if ($exeDir -and (Test-Path -LiteralPath $exeDir)) { $script:ScriptRoot = $exeDir }
+}
+if ($script:ScriptRoot -and (($script:ScriptRoot -match '[\"\u0000]'))) {
+    $script:ScriptRoot = ''
+}
+$script:WallpaperSource = if ($script:ScriptRoot) { Join-Path $script:ScriptRoot 'assets\wallpaper-sonoma.jpg' } else { '' }
 
 $script:LogLines        = New-Object System.Collections.ArrayList
 $script:OnLog           = $null
@@ -124,7 +134,7 @@ $script:StateVersion    = 2
 # that has a file is accepted, and the shipped order below is what the EN | RU
 # switch in the window cycles through.
 
-$script:LangDir     = Join-Path $script:ScriptRoot 'lang'
+$script:LangDir     = if ($script:ScriptRoot) { Join-Path $script:ScriptRoot 'lang' } else { '' }
 $script:LangStrings = @{}
 $script:LangCode    = 'en'
 
@@ -235,6 +245,7 @@ function Import-Language {
     if (-not [string]::IsNullOrWhiteSpace($Code)) { $wanted = $Code.Trim().ToLowerInvariant() }
 
     foreach ($pair in @(@{ Code = 'en'; Table = $en }, @{ Code = $wanted; Table = $chosen })) {
+        if (-not $script:LangDir) { continue }
         $file = Join-Path $script:LangDir (('{0}.txt' -f $pair.Code))
         if (-not (Test-Path -LiteralPath $file)) { continue }
         try {
@@ -2193,8 +2204,8 @@ public static extern int SendMessage(System.IntPtr hWnd, int Msg, int wParam, in
     $form.Region = New-RoundedRegion -Width $W -Height $H -Radius 14
 
     $appIcon = $null
-    $iconPath = Join-Path $script:ScriptRoot 'assets\macosify.ico'
-    if (Test-Path -LiteralPath $iconPath) {
+    $iconPath = if ($script:ScriptRoot) { Join-Path $script:ScriptRoot 'assets\macosify.ico' } else { '' }
+    if ($iconPath -and (Test-Path -LiteralPath $iconPath)) {
         try {
             $appIcon = New-Object System.Drawing.Icon($iconPath, 64, 64)
             $form.Icon = $appIcon
