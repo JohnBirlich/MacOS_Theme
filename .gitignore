@@ -1,0 +1,29 @@
+# Local state, never part of the project
+state.json
+activity.log
+*.log
+*.lnk
+*.url
+
+# macOSify writes backups under %LOCALAPPDATA%\macOSify, but keep any that a
+# developer leaves in the working tree out of the repository as well
+backup/
+macOSify/
+
+# Windows junk
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.stackdump
+
+# Editors and tooling
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Node (the test harness uses plain node, no dependencies)
+node_modules/
+npm-debug.log*

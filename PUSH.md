@@ -1,0 +1,100 @@
+# How to publish this repository
+
+Everything in the working tree is ready to publish. The steps below are the
+manual path - run them from the repository root in PowerShell or Git Bash.
+
+## 1. Check what is being published
+
+```bash
+git status
+git diff --stat
+```
+
+Only these files belong in the repository:
+
+```
+MacOSify.ps1
+Launch.cmd
+Uninstall.cmd
+README.md
+CHANGELOG.md
+PUSH.md
+.gitignore
+LICENSE
+assets/wallpaper-sonoma.jpg
+tests/ps/lexer.js
+tests/ps/parser.js
+tests/ps/interp.js
+tests/ps/host.js
+tests/run-tests.js
+```
+
+`state.json`, `activity.log`, `*.lnk` and the `backup/` folder are local state
+and are already covered by `.gitignore` - they must never be committed.
+
+## 2. Run the tests once
+
+```bash
+node tests/run-tests.js
+```
+
+The last line should read `78 checks passed, 0 failed`. There are no npm
+dependencies to install.
+
+## 3. Commit
+
+```bash
+git add -A
+git commit -m "macOSify 1.0.0 - macOS look for Windows with a full restore path"
+```
+
+## 4. Push
+
+```bash
+git push origin HEAD
+```
+
+If this is a fresh clone that has never been pushed:
+
+```bash
+git remote add origin https://github.com/JohnBirlich/MacOS_Theme.git
+git branch -M main
+git push -u origin main
+```
+
+## 5. Publish the release
+
+The app checks `https://api.github.com/repos/JohnBirlich/MacOS_Theme/releases/latest`
+and compares `tag_name` with its own version (`1.0.0`). Until a release exists
+the check reports "No published release found yet", which is expected and
+harmless.
+
+```bash
+git tag -a v1.0.0 -m "macOSify 1.0.0"
+git push origin v1.0.0
+gh release create v1.0.0 \
+  --title "macOSify 1.0.0" \
+  --notes-file CHANGELOG.md
+```
+
+The tag must be `v1.0.0` (or `1.0.0`); the version comparison accepts both and
+compares numerically, so `1.10.0` is correctly newer than `1.9.0`.
+
+## 6. Repository settings worth setting once
+
+* **About**: description "Give Windows 10/11 a macOS look - and take it back
+  off again", the project URL, and topics `windows`, `macos`, `powershell`,
+  `theming`, `devtools`.
+* **Releases**: attach the ZIP of the folder (script + `.cmd` files + `assets`)
+  so people can download and unzip without cloning.
+* **Security**: nothing here writes outside `HKCU` and `%LOCALAPPDATA%`; it is
+  fine to state that in the README (it is already under "Safety").
+
+## Notes
+
+* Line endings: Windows users download the ZIP, so CRLF in the `.cmd` files is
+  fine. Git's default `core.autocrlf` on Windows handles this; if you want to be
+  explicit, add a `.gitattributes` with `*.cmd text eol=crlf` and
+  `*.ps1 text eol=crlf`.
+* The wallpaper is a generated gradient, so there is no third-party image
+  licence to worry about. The project itself stays GPL-3.0-or-later.
