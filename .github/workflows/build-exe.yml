@@ -130,22 +130,25 @@ jobs:
             if ($p.HasExited) { break }
           }
 
+          $tail = ''
           if (Test-Path $log) {
             Write-Host '--- activity.log ---'
             Get-Content $log | Select-Object -Last 25 | ForEach-Object { Write-Host $_ }
+            $tail = ((Get-Content $log -Raw) -replace '\s+', ' ')
+            if ($tail.Length -gt 600) { $tail = $tail.Substring($tail.Length - 600) }
           } else {
             Write-Host 'no activity.log was written'
+            $tail = 'no activity.log was written'
           }
 
           if (-not $ready) {
             $why = 'the window never reported itself ready'
             if ($p.HasExited) { $why = $why + " (the process exited $($p.ExitCode))" }
-            if (Test-Path $log) {
-              $tail = ((Get-Content $log -Raw) -replace '\s+', ' ')
-              if ($tail.Length -gt 500) { $tail = $tail.Substring($tail.Length - 500) }
-              $why = $why + ' | log tail: ' + $tail
-            }
-            Write-Host "::error title=window check::$why"
+            $why = $why + ' | log: ' + $tail
+            # Annotations show up even when the runner log is unreachable.
+            $show = $why
+            if ($show.Length -gt 900) { $show = $show.Substring(0, 900) }
+            Write-Host "::error title=window check::$show"
             if (-not $p.HasExited) { $p.Kill() }
             throw $why
           }
