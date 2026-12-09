@@ -1,7 +1,14 @@
 # How to publish this repository
 
 Everything in the working tree is ready to publish. The steps below are the
-manual path - run them from the repository root in PowerShell or Git Bash.
+manual path.
+
+**Run the commands from the repository root in Git Bash**, WSL, or any other
+Bash-compatible terminal - not in PowerShell. They use `$(...)`, `sed` and
+backslash line continuations, none of which PowerShell understands. The published release
+itself has nothing to do with Bash: `release.yml` runs on the runner and names the
+asset after the tag. §5 gives the PowerShell equivalent for a Windows machine
+without Git Bash.
 
 ## 1. Check what is being published
 
@@ -90,8 +97,23 @@ correctly newer than `1.9.0`. The app reads
 release exists it reports "No published release found yet", which is expected.
 
 ```bash
-VER=$(grep -oP "AppVersion\s*=\s*'\K[^']+" MacOSify.ps1)   # never typed by hand
+VER=$(sed -n "s/^\$script:AppVersion *= *'\([^']*\)'.*/\1/p" MacOSify.ps1)
 echo "$VER"
+git tag -a "v$VER" -m "macOSify $VER"
+git push origin "v$VER"
+gh release create "v$VER" --title "macOSify $VER" --notes-file "/tmp/release-notes-$VER.md"
+```
+
+`sed` rather than `grep -oP`, because GNU grep's `-P` is not everywhere (macOS
+ships BSD grep without it) and the release must not depend on which Bash you
+have. `release.yml` deliberately does not read the file: a tag that disagrees with
+`$script:AppVersion` fails the suite that the release job runs before it publishes
+anything, which is a stronger check than parsing the name again. The same block in
+PowerShell 7, for a Windows machine without Git Bash:
+
+```powershell
+$VER = (Select-String -Path MacOSify.ps1 -Pattern "^\`$script:AppVersion *= *'([^']*)'").Matches[0].Groups[1].Value
+$VER
 git tag -a "v$VER" -m "macOSify $VER"
 git push origin "v$VER"
 gh release create "v$VER" --title "macOSify $VER" --notes-file "/tmp/release-notes-$VER.md"
@@ -105,7 +127,7 @@ Pushing a `v*` tag also runs `.github/workflows/release.yml`, which builds
 workflow is unavailable, do it by hand:
 
 ```bash
-VER=$(grep -oP "AppVersion\s*=\s*'\K[^']+" MacOSify.ps1)
+VER=$(sed -n "s/^\$script:AppVersion *= *'\([^']*\)'.*/\1/p" MacOSify.ps1)
 zip -r "macOSify-$VER.zip" MacOSify.ps1 Launch.cmd Uninstall.cmd \
   README.md CHANGELOG.md LICENSE lang assets
 sha256sum "macOSify-$VER.zip" > "macOSify-$VER.zip.sha256"
@@ -131,49 +153,53 @@ gh release upload "v$VER" "macOSify-$VER.zip" "macOSify-$VER.zip.sha256"
   matches anything. `ci-required` depends on all of them, fails when any of them
   did not succeed, and has one stable name.
 
-  Either create a ruleset (the modern way, and what the GitHub UI edits):
+  **Either** create a ruleset (the modern way, and what the GitHub UI edits).
+  The block below is a heredoc, and a heredoc is broken by indentation: the
+  closing `JSON` must start at column 1, and so does every command. Run it as
+  written - a copy that has been indented to fit a list silently writes the
+  `gh api` line *into* the JSON file and does nothing.
 
-  ```bash
-  cat > /tmp/ruleset.json <<'JSON'
-  {
-    "name": "protect-main",
-    "target": "branch",
-    "enforcement": "active",
-    "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
-    "rules": [
-      { "type": "pull_request",
-        "parameters": {
-          "required_approving_review_count": 0,
-          "dismiss_stale_reviews_on_push": false,
-          "require_code_owner_review": false,
-          "require_last_push_approval": false,
-          "required_review_thread_resolution": false
-        } },
-      { "type": "required_status_checks",
-        "parameters": {
-          "strict_required_status_checks_policy": true,
-          "required_status_checks": [{ "context": "ci-required" }]
-        } },
-      { "type": "deletion" },
-      { "type": "non_fast_forward" }
-    ]
-  }
-  JSON
-  gh api -X POST repos/JohnBirlich/MacOS_Theme/rulesets --input /tmp/ruleset.json
-  ```
+```bash
+cat > /tmp/ruleset.json <<'JSON'
+{
+  "name": "protect-main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "rules": [
+    { "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false
+      } },
+    { "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "required_status_checks": [{ "context": "ci-required" }]
+      } },
+    { "type": "deletion" },
+    { "type": "non_fast_forward" }
+  ]
+}
+JSON
+gh api -X POST repos/JohnBirlich/MacOS_Theme/rulesets --input /tmp/ruleset.json
+```
 
-  ...or use the older branch-protection API, which takes the same single check:
+**...or** use the older branch-protection API, which takes the same single check:
 
-  ```bash
-  gh api -X PUT repos/JohnBirlich/MacOS_Theme/branches/main/protection \
-    -F required_status_checks.strict=true \
-    -F 'required_status_checks.contexts[]=ci-required' \
-    -F required_pull_request_reviews.required_approving_review_count=0 \
-    -F enforce_admins=true -F restrictions=
-  ```
+```bash
+gh api -X PUT repos/JohnBirlich/MacOS_Theme/branches/main/protection \
+  -F required_status_checks.strict=true \
+  -F 'required_status_checks.contexts[]=ci-required' \
+  -F required_pull_request_reviews.required_approving_review_count=0 \
+  -F enforce_admins=true -F restrictions=
+```
 
-  Verify with `gh api repos/JohnBirlich/MacOS_Theme/branches/main --jq .protected`
-  (must print `true`) and `gh api repos/JohnBirlich/MacOS_Theme/rulesets`.
+Verify with `gh api repos/JohnBirlich/MacOS_Theme/branches/main --jq .protected`
+(must print `true`) and `gh api repos/JohnBirlich/MacOS_Theme/rulesets`.
 
 * **Security**: nothing here writes outside `HKCU` and `%LOCALAPPDATA%`; it is
   fine to state that in the README (it is already under "Safety").
@@ -196,11 +222,23 @@ key:
 
 ```bash
 # once, on the machine that holds the key
-git config --global user.signingkey <KEY-ID>
+gpg --list-secret-keys --keyid-format=long   # copy the 16 hex digits after "sec"
+git config --global user.signingkey YOUR-KEY-ID
 git config --global tag.gpgsign true
+```
 
-# from then on a tag is signed automatically
-VER=$(grep -oP "AppVersion\s*=\s*'\K[^']+" MacOSify.ps1)
+The key id is written as a bare word, not as `<KEY-ID>`: in Bash angle brackets
+mean redirection, so `signingkey <KEY-ID>` reads from a file that does not exist
+instead of setting anything.
+
+From then on every annotated tag is signed automatically, so §5's block needs no
+change. To sign a tag that is already pushed (the tag has to be recreated, a
+signature cannot be added to an existing one):
+
+```bash
+VER=$(sed -n "s/^\$script:AppVersion *= *'\([^']*\)'.*/\1/p" MacOSify.ps1)
+git tag -d "v$VER"
+git push origin ":refs/tags/v$VER"
 git tag -a "v$VER" -m "macOSify $VER"
 git push origin "v$VER"
 ```
@@ -208,8 +246,9 @@ git push origin "v$VER"
 Verify a published tag with:
 
 ```bash
+VER=$(sed -n "s/^\$script:AppVersion *= *'\([^']*\)'.*/\1/p" MacOSify.ps1)
 git fetch --tags
-git tag -v "v$(grep -oP "AppVersion\s*=\s*'\K[^']+" MacOSify.ps1)"
+git tag -v "v$VER"
 ```
 
 CI cannot do this for you: the private key would have to live in the repository's

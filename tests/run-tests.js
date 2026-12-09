@@ -7,6 +7,8 @@
 
 'use strict';
 const fs = require('fs');
+const os = require('os');
+const { spawnSync } = require('child_process');
 const path = require('path');
 const { Interpreter, Scope, PSObject, PSArray, makePSArray, toStr, truthy } = require('./ps/interp');
 const { Parser, tokenize } = require('./ps/parser');
@@ -1075,6 +1077,97 @@ check('no documentation command hardcodes a stale version', () => {
   const changelog = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
   const newest = (changelog.match(/^## \[(\d+\.\d+\.\d+)\]/m) || [])[1];
   assertEqual(newest, version, 'the newest CHANGELOG entry is the shipped version');
+});
+
+check('every bash block in PUSH.md runs on its own and sets what it uses', () => {
+  // The v1.3.3 review found VER used without being set; 1.3.5 fixed that by eye,
+  // which is how the same thing comes back. So the blocks are executed here,
+  // against stub git/gh/zip/sha256sum/node, under `set -eu -o pipefail`: a
+  // variable read before it is assigned, or a command the shell cannot parse,
+  // fails the suite instead of a reader's terminal.
+  const docs = fs.readFileSync(path.join(ROOT, 'PUSH.md'), 'utf8');
+  const blocks = (docs.match(/```bash\n([\s\S]*?)```/g) || [])
+    .map((b) => b.replace(/^```bash\n/, '').replace(/```$/, ''));
+
+  const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'macosify-bash-'));
+  // node is stubbed too: one block says "run the suite", and letting it really
+  // run it would make this check recurse into itself. gpg is stubbed because a
+  // machine that publishes releases may well have no GnuPG on it at all.
+  const stubs = ['git', 'gh', 'zip', 'sha256sum', 'node', 'gpg'];
+  // A block must stand alone: nothing may rely on an earlier block having run,
+  // which is exactly how `$VER` broke in §7. The second run happens in a bare
+  // directory that holds only the script, so a block that needs the rest of the
+  // repo (or an earlier block's leftovers) fails there.
+  const alone = fs.mkdtempSync(path.join(os.tmpdir(), 'macosify-alone-'));
+  fs.copyFileSync(path.join(ROOT, 'MacOSify.ps1'), path.join(alone, 'MacOSify.ps1'));
+  const env = { PATH: stubDir + ':' + process.env.PATH, HOME: stubDir, TMPDIR: stubDir };
+  try {
+    for (const name of stubs) {
+      const stub = path.join(stubDir, name);
+      // print every argument so a failure shows what would have run
+      const script = '#!/bin/sh\nprintf "%s" "' + name + '"; for a in "$@"; do printf " [%s]" "$a"; done; printf "\\n"\n';
+      fs.writeFileSync(stub, script, { mode: 0o755 });
+    }
+
+    for (const body of blocks) {
+      const firstLine = body.trim().split('\n')[0];
+      const run1 = spawnSync('bash', ['--noprofile', '--norc', '-e', '-u', '-o', 'pipefail', '-c', body], {
+        cwd: ROOT, env, encoding: 'utf8',
+      });
+      assertEqual(run1.status, 0, `a block fails as written (${firstLine}): ${run1.stderr.trim()}`);
+
+      const run2 = spawnSync('bash', ['--noprofile', '--norc', '-e', '-u', '-o', 'pipefail', '-c', body], {
+        cwd: alone, env, encoding: 'utf8',
+      });
+      assertEqual(run2.status, 0, `a block needs an earlier block (${firstLine}): ${run2.stderr.trim()}`);
+      assertEqual(run2.stdout, run1.stdout, `a block behaves differently outside the repo root (${firstLine})`);
+    }
+    assert(blocks.length >= 6, `expected the publishing blocks, found ${blocks.length}`);
+  } finally {
+    fs.rmSync(stubDir, { recursive: true, force: true });
+    fs.rmSync(alone, { recursive: true, force: true });
+  }
+});
+
+check('the ruleset heredoc in PUSH.md is not indented', () => {
+  // Found while writing the check above: inside a bullet list the block was
+  // indented, the closing JSON never matched, and `gh api` was swallowed into
+  // the JSON file - a block that looks right, does nothing, and says nothing.
+  const docs = fs.readFileSync(path.join(ROOT, 'PUSH.md'), 'utf8');
+  const heredoc = (docs.match(/```bash\n(cat > \S+ <<'(\w+)'\n[\s\S]*?\n\2\n)/) || []);
+  assert(heredoc.length === 3, 'the ruleset heredoc disappeared from PUSH.md');
+  const [, body, delimiter] = heredoc;
+  const lines = body.trimEnd().split('\n');
+  // Only the terminator has to start at column 1 - the JSON inside it is of
+  // course indented. `<<'JSON'` stops matching the moment the closing word is
+  // pushed right by a list indent, and bash then reads the rest of the block as
+  // the file's contents.
+  assertEqual(lines[lines.length - 1], delimiter, `the heredoc is not closed by a bare ${delimiter}`);
+  const json = JSON.parse(lines.slice(1, -1).join('\n'));
+  const checks = json.rules.find((r) => r.type === 'required_status_checks');
+  assert(checks, 'the ruleset requires no status checks');
+  assertEqual(checks.parameters.required_status_checks[0].context, 'ci-required',
+    'the required check must be the aggregating job, not a matrix cell');
+});
+
+check('the version in PUSH.md comes from the script, not from the author', () => {
+  // §5's first line must work with no other block run before it, in a tree
+  // whose AppVersion has just been bumped - which is exactly when it broke.
+  const docs = fs.readFileSync(path.join(ROOT, 'PUSH.md'), 'utf8');
+  const line = (docs.match(/^VER=.*$/m) || [])[0];
+  assert(line, 'the extraction line disappeared from PUSH.md');
+  const probe = fs.mkdtempSync(path.join(os.tmpdir(), 'macosify-ver-'));
+  try {
+    // a copy of the real script and a bump nobody would remember to mirror
+    const fake = fs.readFileSync(path.join(ROOT, 'MacOSify.ps1'), 'utf8')
+      .replace(/\$script:AppVersion(\s*)=(\s*)'[^']+'/, "$script:AppVersion$1=$2'9.9.9'");
+    fs.writeFileSync(path.join(probe, 'MacOSify.ps1'), fake);
+    const run1 = spawnSync('bash', ['--noprofile', '--norc', '-c', line + '\nprintf "%s" "$VER"'], { cwd: probe, encoding: 'utf8' });
+    assertEqual(run1.status, 0, `the extraction line fails: ${run1.stderr.trim()}`);
+    assertEqual(run1.stdout, '9.9.9', 'the extraction line does not read AppVersion');
+  } finally {
+    fs.rmSync(probe, { recursive: true, force: true });
+  }
 });
 
 check('README says plainly that no real Windows VM has run the restore', () => {

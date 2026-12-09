@@ -4,6 +4,39 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.3.6] - 2026-12-09
+
+`PUSH.md` is executed by the suite now. Three documentation defects came out of
+writing that check - two from the review, one that the review did not see.
+
+### Fixed
+
+- **`PUSH.md` §7 could not run.** `git config --global user.signingkey <KEY-ID>`
+  is not a placeholder in Bash: `<` and `>` are redirections, so the line reads
+  from a file called `KEY-ID` and sets nothing. Useless on the one machine that
+  was supposed to sign a tag. The block now lists the key first
+  (`gpg --list-secret-keys --keyid-format=long`) and uses a bare word.
+- **`PUSH.md` §6's ruleset block was indented inside a bullet list**, so the
+  closing `JSON` never matched the heredoc and bash wrote `gh api ...` *into*
+  `/tmp/ruleset.json`. The block looked correct, created nothing, and said
+  nothing. The JSON and both API calls are now at column 1, with a note saying
+  why they have to be.
+- **The introduction said "PowerShell or Git Bash"** while every command uses
+  `$(...)`, `sed` and backslash continuations. It now says Bash-compatible
+  terminal, and §5 has a PowerShell 7 equivalent for the one command that needs
+  a shell at all. `grep -oP` became `sed`, because BSD grep on macOS has no `-P`.
+
+### Tests
+
+- 149 checks. New: every `bash` block in `PUSH.md` is executed against stub
+  `git`/`gh`/`zip`/`sha256sum`/`node`/`gpg`, twice - once at the repository root
+  and once in a bare directory holding only the script - under `set -eu -o
+  pipefail`. A variable read before it is assigned, or a line bash cannot parse,
+  fails the suite. Deleting the `VER=` line from §7, as the review suggested,
+  now fails it; so does re-indenting the heredoc.
+- Also new: the heredoc's last line must be a bare delimiter, and the required
+  check in the ruleset JSON must be `ci-required`.
+
 ## [1.3.5] - 2026-12-09
 
 Documentation and the tests that keep it honest. No behaviour changes: 1.3.5
@@ -355,6 +388,7 @@ First public release.
   lexer, parser and evaluator plus an in-memory registry, file system, `winget`
   and Explorer, covering an exact apply/restore round trip.
 
+[1.3.6]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.6
 [1.3.5]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.5
 [1.3.4]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.4
 [1.3.3]: https://github.com/JohnBirlich/MacOS_Theme/releases/tag/v1.3.3
